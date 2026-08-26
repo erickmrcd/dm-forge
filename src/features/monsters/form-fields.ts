@@ -1,0 +1,57 @@
+import type { FormField } from "@/components/entity-form";
+
+const abilityFields: FormField[] = [
+  "strength",
+  "dexterity",
+  "constitution",
+  "intelligence",
+  "wisdom",
+  "charisma",
+].map((name) => ({
+  name,
+  label: name.charAt(0).toUpperCase() + name.slice(1),
+  type: "number",
+  min: 1,
+  max: 30,
+  required: true,
+}));
+
+export const monsterFields: FormField[] = [
+  { name: "name", label: "Name", required: true, wide: true },
+  { name: "size", label: "Size", required: true },
+  { name: "type", label: "Type", required: true },
+  { name: "alignment", label: "Alignment", required: true, wide: true },
+  { name: "armorClass", label: "Armor class", type: "number", required: true, min: 0, max: 40 },
+  { name: "hitPoints", label: "Hit points", type: "number", required: true, min: 1 },
+  { name: "hitDice", label: "Hit dice", required: true, placeholder: "8d10 + 24" },
+  { name: "speed", label: "Speed", required: true, placeholder: "30 ft., climb 20 ft." },
+  ...abilityFields,
+  { name: "challengeRating", label: "Challenge rating", required: true, placeholder: "5 or 1/2" },
+  { name: "proficiencyBonus", label: "Proficiency bonus", type: "number", min: 1 },
+  { name: "experiencePoints", label: "XP", type: "number", min: 0 },
+  { name: "savingThrows", label: "Saving throws", placeholder: "con:+7, wis:+4", wide: true },
+  { name: "skills", label: "Skills", placeholder: "perception:+4, stealth:+2", wide: true },
+  { name: "damageVulnerabilities", label: "Damage vulnerabilities (comma separated)", wide: true },
+  { name: "damageResistances", label: "Damage resistances (comma separated)", wide: true },
+  { name: "damageImmunities", label: "Damage immunities (comma separated)", wide: true },
+  { name: "conditionImmunities", label: "Condition immunities (comma separated)", wide: true },
+  { name: "senses", label: "Senses", wide: true },
+  { name: "languages", label: "Languages", wide: true },
+  {
+    name: "traits",
+    label: "Traits (one Name: description per line)",
+    type: "textarea",
+    wide: true,
+  },
+  {
+    name: "actions",
+    label: "Actions (one Name: description per line)",
+    type: "textarea",
+    wide: true,
+  },
+  { name: "bonusActions", label: "Bonus actions", type: "textarea", wide: true },
+  { name: "reactions", label: "Reactions", type: "textarea", wide: true },
+  { name: "legendaryActions", label: "Legendary actions", type: "textarea", wide: true },
+  { name: "source", label: "Source", wide: true },
+  { name: "notes", label: "Notes", type: "textarea", wide: true },
+];

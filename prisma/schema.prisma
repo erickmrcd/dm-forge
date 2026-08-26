@@ -1,0 +1,222 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AdventureStatus {
+  DRAFT
+  READY
+  RUNNING
+  COMPLETED
+  ARCHIVED
+}
+
+enum ClueVisibility {
+  OBVIOUS
+  DISCOVERABLE
+  HIDDEN
+}
+
+model Campaign {
+  id          String      @id @default(cuid())
+  name        String
+  description String      @default("")
+  adventures  Adventure[]
+  npcs        Npc[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([name])
+}
+
+model Adventure {
+  id                  String          @id @default(cuid())
+  campaignId          String
+  campaign            Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  name                String
+  description         String          @default("")
+  recommendedLevelMin Int?
+  recommendedLevelMax Int?
+  status              AdventureStatus @default(DRAFT)
+  chapters            Chapter[]
+  encounters          Encounter[]
+  puzzles             Puzzle[]
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([campaignId])
+  @@index([name])
+}
+
+model Chapter {
+  id          String    @id @default(cuid())
+  adventureId String
+  adventure   Adventure @relation(fields: [adventureId], references: [id], onDelete: Cascade)
+  title       String
+  summary     String    @default("")
+  order       Int
+  scenes      Scene[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([adventureId, order])
+  @@index([adventureId])
+}
+
+model Scene {
+  id         String      @id @default(cuid())
+  chapterId  String
+  chapter    Chapter     @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  title      String
+  summary    String      @default("")
+  dmNotes    String      @default("")
+  readAloud  String      @default("")
+  order      Int
+  npcs       Npc[]
+  encounters Encounter[]
+  puzzles    Puzzle[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@unique([chapterId, order])
+  @@index([chapterId])
+  @@index([title])
+}
+
+model Npc {
+  id           String   @id @default(cuid())
+  campaignId   String
+  campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  name         String
+  title        String   @default("")
+  description  String   @default("")
+  appearance   String   @default("")
+  personality  String   @default("")
+  motivation   String   @default("")
+  secret       String   @default("")
+  notes        String   @default("")
+  armorClass   Int?
+  hitPoints    Int?
+  speed        String?
+  strength     Int?
+  dexterity    Int?
+  constitution Int?
+  intelligence Int?
+  wisdom       Int?
+  charisma     Int?
+  scenes       Scene[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([campaignId])
+  @@index([name])
+}
+
+model Monster {
+  id                    String             @id @default(cuid())
+  name                  String
+  size                  String
+  type                  String
+  alignment             String
+  armorClass            Int
+  hitPoints             Int
+  hitDice               String
+  speed                 String
+  strength              Int
+  dexterity             Int
+  constitution          Int
+  intelligence          Int
+  wisdom                Int
+  charisma              Int
+  challengeRating       String
+  proficiencyBonus      Int?
+  experiencePoints      Int?
+  savingThrows          Json               @default("{}")
+  skills                Json               @default("{}")
+  damageVulnerabilities String[]           @default([])
+  damageResistances     String[]           @default([])
+  damageImmunities      String[]           @default([])
+  conditionImmunities   String[]           @default([])
+  senses                String             @default("")
+  languages             String             @default("")
+  traits                Json               @default("[]")
+  actions               Json               @default("[]")
+  bonusActions          Json               @default("[]")
+  reactions             Json               @default("[]")
+  legendaryActions      Json               @default("[]")
+  source                String             @default("")
+  notes                 String             @default("")
+  encounters            EncounterMonster[]
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([name])
+}
+
+model Encounter {
+  id          String             @id @default(cuid())
+  adventureId String
+  adventure   Adventure          @relation(fields: [adventureId], references: [id], onDelete: Cascade)
+  name        String
+  description String             @default("")
+  notes       String             @default("")
+  monsters    EncounterMonster[]
+  scenes      Scene[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([adventureId])
+  @@index([name])
+}
+
+model EncounterMonster {
+  id          String    @id @default(cuid())
+  encounterId String
+  encounter   Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  monsterId   String
+  monster     Monster   @relation(fields: [monsterId], references: [id], onDelete: Restrict)
+  quantity    Int       @default(1)
+  notes       String    @default("")
+
+  @@unique([encounterId, monsterId])
+  @@index([monsterId])
+}
+
+model Puzzle {
+  id                    String       @id @default(cuid())
+  adventureId           String
+  adventure             Adventure    @relation(fields: [adventureId], references: [id], onDelete: Cascade)
+  name                  String
+  purpose               String       @default("")
+  setup                 String       @default("")
+  solution              String       @default("")
+  failureOutcome        String       @default("")
+  partialSuccessOutcome String       @default("")
+  successOutcome        String       @default("")
+  notes                 String       @default("")
+  clues                 PuzzleClue[]
+  scenes                Scene[]
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  @@index([adventureId])
+  @@index([name])
+}
+
+model PuzzleClue {
+  id              String         @id @default(cuid())
+  puzzleId        String
+  puzzle          Puzzle         @relation(fields: [puzzleId], references: [id], onDelete: Cascade)
+  text            String
+  difficultyClass Int?
+  skill           String?
+  visibility      ClueVisibility @default(DISCOVERABLE)
+  order           Int
+
+  @@unique([puzzleId, order])
+  @@index([puzzleId])
+}

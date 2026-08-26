@@ -1,0 +1,78 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  BookOpen,
+  Boxes,
+  BrainCircuit,
+  Castle,
+  Drama,
+  Hammer,
+  Map,
+  Search,
+  Swords,
+} from "lucide-react";
+
+const groups = [
+  {
+    label: "Campaigns",
+    items: [{ href: "/campaigns", label: "Campaigns", icon: Castle }],
+  },
+  {
+    label: "Create",
+    items: [
+      { href: "/adventures", label: "Adventures", icon: Map },
+      { href: "/npcs", label: "NPCs", icon: Drama },
+      { href: "/encounters", label: "Encounters", icon: Swords },
+      { href: "/puzzles", label: "Puzzles", icon: BrainCircuit },
+    ],
+  },
+  {
+    label: "Knowledge",
+    items: [
+      { href: "/monsters", label: "Monsters", icon: Boxes },
+      { href: "/npcs", label: "NPCs", icon: BookOpen },
+    ],
+  },
+  {
+    label: "Tools",
+    items: [{ href: "/search", label: "Search", icon: Search }],
+  },
+] as const;
+
+export function Sidebar() {
+  const pathname = usePathname();
+
+  return (
+    <aside className="sidebar">
+      <Link href="/" className="brand">
+        <span className="brand-mark">
+          <Hammer size={17} />
+        </span>
+        DM FORGE
+      </Link>
+      <nav aria-label="Main navigation">
+        {groups.map((group) => (
+          <div className="nav-group" key={group.label}>
+            <p className="nav-label">{group.label.toUpperCase()}</p>
+            {group.items.map((item) => {
+              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const Icon = item.icon;
+              return (
+                <Link
+                  className={`nav-link${active ? " active" : ""}`}
+                  href={item.href}
+                  key={`${group.label}-${item.label}`}
+                >
+                  <Icon size={16} />
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+    </aside>
+  );
+}
