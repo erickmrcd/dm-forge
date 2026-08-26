@@ -2,7 +2,11 @@ import type { FormField } from "@/components/entity-form";
 
 export function npcFields(
   campaigns: Array<{ id: string; name: string }>,
-  monsters: Array<{ id: string; name: string; sourceType: "SRD_5_1" | "HOMEBREW" }> = [],
+  monsters: Array<{
+    id: string;
+    name: string;
+    sourceType: "SRD_5_1" | "PRIVATE_PDF" | "HOMEBREW";
+  }> = [],
 ): FormField[] {
   return [
     {
@@ -29,7 +33,13 @@ export function npcFields(
       options: [
         { label: "No base statblock", value: "" },
         ...monsters.map((monster) => ({
-          label: `${monster.name} · ${monster.sourceType === "SRD_5_1" ? "SRD 5.1" : "Homebrew"}`,
+          label: `${monster.name} · ${
+            monster.sourceType === "SRD_5_1"
+              ? "SRD 5.1"
+              : monster.sourceType === "PRIVATE_PDF"
+                ? "Private PDF"
+                : "Homebrew"
+          }`,
           value: monster.id,
         })),
       ],

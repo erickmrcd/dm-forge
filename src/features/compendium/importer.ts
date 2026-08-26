@@ -9,6 +9,7 @@ import {
   type SrdDataset,
   type SrdMonsterInput,
 } from "./schemas";
+import { normalizedMonsterName } from "../pdf-import/monster-data";
 
 export type SrdImportSummary = {
   monsters: number;
@@ -89,6 +90,7 @@ function speedDescription(monster: SrdMonsterInput): string {
 function monsterData(monster: SrdMonsterInput) {
   return {
     slug: monster.slug,
+    normalizedName: normalizedMonsterName(monster.name),
     name: monster.name,
     size: monster.size,
     type: monster.type,
@@ -130,6 +132,7 @@ function monsterData(monster: SrdMonsterInput) {
     reactions: monster.reactions,
     legendaryActions: monster.legendaryActions,
     sourceType: "SRD_5_1" as const,
+    ruleset: "DND_5E_2014" as const,
     sourceReference: monster.sourceReference,
     notes: "",
   };
@@ -140,6 +143,27 @@ export async function importSrdDataset(
   dataset: SrdDataset,
 ): Promise<SrdImportSummary> {
   return client.$transaction(async (transaction) => {
+    const sourceBook = await transaction.sourceBook.upsert({
+      where: { slug: "srd-5-1" },
+      create: {
+        slug: "srd-5-1",
+        title: "SRD 5.1",
+        shortName: "SRD 5.1",
+        publisher: "Wizards of the Coast",
+        ruleset: "DND_5E_2014",
+        language: "ENGLISH",
+        sourceType: "SRD",
+        notes: "Creative Commons Attribution 4.0 source dataset.",
+      },
+      update: {
+        title: "SRD 5.1",
+        shortName: "SRD 5.1",
+        publisher: "Wizards of the Coast",
+        ruleset: "DND_5E_2014",
+        language: "ENGLISH",
+        sourceType: "SRD",
+      },
+    });
     const [conflictingMonster, conflictingCondition, conflictingEquipment, conflictingRule] =
       await Promise.all([
         transaction.monster.findFirst({
@@ -185,11 +209,30 @@ export async function importSrdDataset(
 
     for (const monster of dataset.monsters) {
       const data = monsterData(monster);
-      await transaction.monster.upsert({
+      const imported = await transaction.monster.upsert({
         where: { slug: monster.slug },
         create: data,
         update: data,
       });
+      const source = await transaction.monsterSource.findFirst({
+        where: {
+          monsterId: imported.id,
+          sourceBookId: sourceBook.id,
+          sourceDocumentId: null,
+          importMethod: "SRD",
+        },
+        select: { id: true },
+      });
+      if (!source) {
+        await transaction.monsterSource.create({
+          data: {
+            monsterId: imported.id,
+            sourceBookId: sourceBook.id,
+            ruleset: "DND_5E_2014",
+            importMethod: "SRD",
+          },
+        });
+      }
     }
     for (const condition of dataset.conditions) {
       const data = { ...condition, sourceType: "SRD_5_1" as const };

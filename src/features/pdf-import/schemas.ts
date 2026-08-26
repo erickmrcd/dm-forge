@@ -1,0 +1,130 @@
+import { z } from "zod";
+import { statBlockEntrySchema } from "../../domain/monster";
+
+export const documentLanguageSchema = z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]);
+export const rulesetSchema = z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]);
+
+const nullableInteger = z.number().int().nullable();
+const nullableString = z.string().nullable();
+
+export const candidateMonsterSchema = z
+  .object({
+    name: z.string(),
+    size: z.string(),
+    type: z.string(),
+    subtype: nullableString,
+    alignment: z.string(),
+    armorClass: nullableInteger,
+    armorClassDescription: nullableString,
+    hitPoints: nullableInteger,
+    hitDice: z.string(),
+    speed: z.string(),
+    walkSpeed: nullableInteger,
+    flySpeed: nullableInteger,
+    swimSpeed: nullableInteger,
+    climbSpeed: nullableInteger,
+    burrowSpeed: nullableInteger,
+    hover: z.boolean(),
+    strength: nullableInteger,
+    dexterity: nullableInteger,
+    constitution: nullableInteger,
+    intelligence: nullableInteger,
+    wisdom: nullableInteger,
+    charisma: nullableInteger,
+    savingThrows: z.record(z.string(), z.string()),
+    skills: z.record(z.string(), z.string()),
+    damageVulnerabilities: z.array(z.string()),
+    damageResistances: z.array(z.string()),
+    damageImmunities: z.array(z.string()),
+    conditionImmunities: z.array(z.string()),
+    senses: z.string(),
+    passivePerception: nullableInteger,
+    languages: z.string(),
+    challengeRating: z.string(),
+    challengeRatingValue: z.number().nullable(),
+    experiencePoints: nullableInteger,
+    proficiencyBonus: nullableInteger,
+    traits: z.array(statBlockEntrySchema),
+    actions: z.array(statBlockEntrySchema),
+    bonusActions: z.array(statBlockEntrySchema),
+    reactions: z.array(statBlockEntrySchema),
+    legendaryActions: z.array(statBlockEntrySchema),
+    lairActions: z.array(statBlockEntrySchema),
+    regionalEffects: z.array(statBlockEntrySchema),
+    spellcasting: z.array(statBlockEntrySchema),
+  })
+  .strict();
+
+const issueSchema = z.object({
+  severity: z.enum(["INVALID", "WARNING"]),
+  field: z.string(),
+  code: z.string(),
+  message: z.string(),
+});
+
+const textItemSchema = z.object({
+  text: z.string(),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  confidence: z.number().optional(),
+  block: z.number().int().optional(),
+  line: z.number().int().optional(),
+});
+
+const pageSchema = z.object({
+  pageNumber: z.number().int().positive(),
+  width: z.number().positive(),
+  height: z.number().positive(),
+  extractionMethod: z.enum(["NATIVE", "OCR"]),
+  items: z.array(textItemSchema),
+  regions: z.array(z.record(z.string(), z.unknown())),
+  error: z.string().optional(),
+});
+
+export const workerCandidateSchema = z.object({
+  sourcePageStart: z.number().int().positive(),
+  sourcePageEnd: z.number().int().positive(),
+  extractionMethod: z.enum(["NATIVE", "OCR"]),
+  rawText: z.string().min(1),
+  detectionConfidence: z.number().min(0).max(1),
+  ocrConfidence: z.number().min(0).max(1).nullable(),
+  parsedData: candidateMonsterSchema,
+  fieldConfidence: z.record(z.string(), z.number().min(0).max(1)),
+  confidence: z.number().min(0).max(1),
+  confidenceLevel: z.enum(["HIGH", "MEDIUM", "LOW"]),
+  status: z.enum(["PARSED", "NEEDS_REVIEW", "FAILED"]),
+  validationErrors: z.array(issueSchema),
+  warnings: z.array(issueSchema),
+  signals: z.record(z.string(), z.boolean()),
+  region: z.record(z.string(), z.number()),
+});
+
+const workerStatsSchema = z.object({
+  totalPages: z.number().int().nonnegative(),
+  processedPages: z.number().int().nonnegative(),
+  nativePages: z.number().int().nonnegative(),
+  ocrPages: z.number().int().nonnegative(),
+  failedPages: z.number().int().nonnegative(),
+  detectedCandidates: z.number().int().nonnegative(),
+  validCandidates: z.number().int().nonnegative(),
+  reviewCandidates: z.number().int().nonnegative(),
+  failedCandidates: z.number().int().nonnegative(),
+});
+
+export const workerResultSchema = z.object({
+  schemaVersion: z.literal(1),
+  jobId: z.string().min(1),
+  extractorVersion: z.string(),
+  parserVersion: z.string(),
+  ocrEngine: z.string(),
+  ocrVersion: z.string().nullable(),
+  stats: workerStatsSchema,
+  pageErrors: z.array(z.object({ pageNumber: z.number().int().positive(), message: z.string() })),
+  pages: z.array(pageSchema),
+  candidates: z.array(workerCandidateSchema),
+});
+
+export type CandidateMonsterData = z.infer<typeof candidateMonsterSchema>;
+export type WorkerResult = z.infer<typeof workerResultSchema>;

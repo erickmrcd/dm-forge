@@ -1,6 +1,6 @@
 {
   "name": "dm-forge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "A personal campaign knowledge base and session companion for Dungeon Masters.",
   "packageManager": "pnpm@10.34.5",
@@ -25,6 +25,8 @@
     "db:studio": "prisma studio",
     "db:reset": "prisma migrate reset",
     "srd:import": "tsx scripts/import-srd.ts",
+    "pdf:check": "python tools/pdf_import/process.py --check",
+    "pdf:test": "python -m unittest discover -s tools/pdf_import/tests -p test_*.py -v",
     "postinstall": "prisma generate"
   },
   "dependencies": {

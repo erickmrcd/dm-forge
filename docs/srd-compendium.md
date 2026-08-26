@@ -23,6 +23,8 @@ pnpm srd:import
 
 The command reads `data/srd-5.1/monsters.json`, `conditions.json`, `equipment.json`, and `rules.json`. Every entry is validated with Zod before any database write. The importer then uses one Prisma transaction and upserts records by stable slug. It is safe to run repeatedly.
 
+The importer also upserts the canonical `SRD 5.1` `SourceBook` and one idempotent `MonsterSource` row per SRD monster. This lets the shared monster Compendium filter SRD and private books through the same provenance relationship without changing SRD editability.
+
 The fictional application demo remains separate:
 
 ```bash

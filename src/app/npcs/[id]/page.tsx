@@ -66,7 +66,11 @@ export default async function NpcPage({
           </div>
           <Link className="card card-link" href={monsterHref(npc.baseMonster)}>
             <p className="eyebrow">
-              {npc.baseMonster.sourceType === "SRD_5_1" ? "SRD 5.1" : "Homebrew"}
+              {npc.baseMonster.sourceType === "SRD_5_1"
+                ? "SRD 5.1"
+                : npc.baseMonster.sourceType === "PRIVATE_PDF"
+                  ? "Private PDF"
+                  : "Homebrew"}
             </p>
             <h3 className="card-title">{npc.baseMonster.name}</h3>
             <p className="muted small">
