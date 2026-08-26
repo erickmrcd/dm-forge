@@ -1,0 +1,82 @@
+[
+  {
+    "slug": "dagger",
+    "name": "Dagger",
+    "category": "Simple melee weapon",
+    "description": "Deals 1d4 piercing damage.",
+    "cost": "2 gp",
+    "weight": 1,
+    "properties": ["Finesse", "Light", "Thrown (range 20/60)"],
+    "sourceReference": "SRD 5.1, Equipment: Weapons"
+  },
+  {
+    "slug": "longsword",
+    "name": "Longsword",
+    "category": "Martial melee weapon",
+    "description": "Deals 1d8 slashing damage, or 1d10 when used with two hands.",
+    "cost": "15 gp",
+    "weight": 3,
+    "properties": ["Versatile (1d10)"],
+    "sourceReference": "SRD 5.1, Equipment: Weapons"
+  },
+  {
+    "slug": "shortbow",
+    "name": "Shortbow",
+    "category": "Simple ranged weapon",
+    "description": "Deals 1d6 piercing damage.",
+    "cost": "25 gp",
+    "weight": 2,
+    "properties": ["Ammunition (range 80/320)", "Two-handed"],
+    "sourceReference": "SRD 5.1, Equipment: Weapons"
+  },
+  {
+    "slug": "leather-armor",
+    "name": "Leather Armor",
+    "category": "Light armor",
+    "description": "Armor Class 11 + Dexterity modifier.",
+    "cost": "10 gp",
+    "weight": 10,
+    "properties": [],
+    "sourceReference": "SRD 5.1, Equipment: Armor"
+  },
+  {
+    "slug": "chain-mail",
+    "name": "Chain Mail",
+    "category": "Heavy armor",
+    "description": "Armor Class 16. Requires Strength 13 and imposes disadvantage on Stealth.",
+    "cost": "75 gp",
+    "weight": 55,
+    "properties": ["Strength 13", "Stealth disadvantage"],
+    "sourceReference": "SRD 5.1, Equipment: Armor"
+  },
+  {
+    "slug": "shield",
+    "name": "Shield",
+    "category": "Shield",
+    "description": "Wielding a shield increases Armor Class by 2. Only one shield can provide this benefit at a time.",
+    "cost": "10 gp",
+    "weight": 6,
+    "properties": ["Armor Class +2"],
+    "sourceReference": "SRD 5.1, Equipment: Armor"
+  },
+  {
+    "slug": "hempen-rope",
+    "name": "Rope, Hempen (50 feet)",
+    "category": "Adventuring gear",
+    "description": "A 50-foot length of hempen rope has 2 hit points and can be burst with a DC 17 Strength check.",
+    "cost": "1 gp",
+    "weight": 10,
+    "properties": [],
+    "sourceReference": "SRD 5.1, Equipment: Adventuring Gear"
+  },
+  {
+    "slug": "healers-kit",
+    "name": "Healer's Kit",
+    "category": "Adventuring gear",
+    "description": "The kit has ten uses. As an action, expend one use to stabilize a creature at 0 hit points without making a Wisdom (Medicine) check.",
+    "cost": "5 gp",
+    "weight": 3,
+    "properties": ["10 uses"],
+    "sourceReference": "SRD 5.1, Equipment: Adventuring Gear"
+  }
+]

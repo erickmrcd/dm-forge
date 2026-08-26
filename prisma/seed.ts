@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
+import { parseChallengeRating, slugify } from "../src/domain/monster";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required to seed the database.");
@@ -11,7 +12,7 @@ const entry = (name: string, description: string) => ({ name, description });
 
 async function main() {
   await prisma.campaign.deleteMany({ where: { name: "Boareskyr Chronicles" } });
-  await prisma.monster.deleteMany({ where: { source: "DM Forge sample" } });
+  await prisma.monster.deleteMany({ where: { sourceReference: "DM Forge sample" } });
 
   const campaign = await prisma.campaign.create({
     data: {
@@ -264,7 +265,10 @@ async function main() {
       await prisma.monster.create({
         data: {
           ...data,
-          source: "DM Forge sample",
+          slug: `${slugify(data.name)}-sample`,
+          challengeRatingValue: parseChallengeRating(data.challengeRating),
+          sourceType: "HOMEBREW",
+          sourceReference: "DM Forge sample",
           notes: "Original sample creature; replace or adapt freely.",
           damageVulnerabilities: [],
           damageResistances: data.damageResistances ?? [],

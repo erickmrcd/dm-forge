@@ -3,14 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BookOpen,
   Boxes,
   BrainCircuit,
   Castle,
   Drama,
   Hammer,
   Map,
+  PackageSearch,
   Search,
+  ScrollText,
+  ShieldCheck,
   Swords,
 } from "lucide-react";
 
@@ -29,10 +31,12 @@ const groups = [
     ],
   },
   {
-    label: "Knowledge",
+    label: "Compendium",
     items: [
-      { href: "/monsters", label: "Monsters", icon: Boxes },
-      { href: "/npcs", label: "NPCs", icon: BookOpen },
+      { href: "/compendium/monsters", label: "Monsters", icon: Boxes },
+      { href: "/compendium/conditions", label: "Conditions", icon: ShieldCheck },
+      { href: "/compendium/equipment", label: "Equipment", icon: PackageSearch },
+      { href: "/compendium/rules", label: "Rules", icon: ScrollText },
     ],
   },
   {

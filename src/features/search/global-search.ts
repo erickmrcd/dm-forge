@@ -1,0 +1,149 @@
+import { monsterHref } from "../../domain/monster";
+import type { PrismaClient } from "../../generated/prisma/client";
+
+export type GlobalSearchResult = {
+  id: string;
+  name: string;
+  type: string;
+  href: string;
+  context?: string;
+};
+
+export async function globalSearch(
+  rawQuery: string,
+  client: PrismaClient,
+): Promise<GlobalSearchResult[]> {
+  const query = rawQuery.trim();
+  if (!query) return [];
+
+  const [
+    campaigns,
+    adventures,
+    scenes,
+    npcs,
+    monsters,
+    encounters,
+    puzzles,
+    conditions,
+    equipment,
+    rules,
+  ] = await Promise.all([
+    client.campaign.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.adventure.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      include: { campaign: true },
+      take: 20,
+    }),
+    client.scene.findMany({
+      where: { title: { contains: query, mode: "insensitive" } },
+      include: { chapter: true },
+      take: 20,
+    }),
+    client.npc.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      include: { campaign: true },
+      take: 20,
+    }),
+    client.monster.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.encounter.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      include: { adventure: true },
+      take: 20,
+    }),
+    client.puzzle.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      include: { adventure: true },
+      take: 20,
+    }),
+    client.condition.findMany({
+      where: { name: { contains: query, mode: "insensitive" }, sourceType: "SRD_5_1" },
+      take: 20,
+    }),
+    client.equipment.findMany({
+      where: { name: { contains: query, mode: "insensitive" }, sourceType: "SRD_5_1" },
+      take: 20,
+    }),
+    client.ruleArticle.findMany({
+      where: { title: { contains: query, mode: "insensitive" }, sourceType: "SRD_5_1" },
+      take: 20,
+    }),
+  ]);
+
+  return [
+    ...campaigns.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Campaign",
+      href: `/campaigns/${item.id}`,
+    })),
+    ...adventures.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Adventure",
+      href: `/adventures/${item.id}`,
+      context: item.campaign.name,
+    })),
+    ...scenes.map((item) => ({
+      id: item.id,
+      name: item.title,
+      type: "Scene",
+      href: `/scenes/${item.id}`,
+      context: item.chapter.title,
+    })),
+    ...npcs.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "NPC",
+      href: `/npcs/${item.id}`,
+      context: item.campaign.name,
+    })),
+    ...monsters.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: item.sourceType === "SRD_5_1" ? "Monster · SRD 5.1" : "Monster · Homebrew",
+      href: monsterHref(item),
+      context: `CR ${item.challengeRating}`,
+    })),
+    ...encounters.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Encounter",
+      href: `/encounters/${item.id}`,
+      context: item.adventure.name,
+    })),
+    ...puzzles.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Puzzle",
+      href: `/puzzles/${item.id}`,
+      context: item.adventure.name,
+    })),
+    ...conditions.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Condition",
+      href: `/compendium/conditions/${item.slug}`,
+      context: "SRD 5.1",
+    })),
+    ...equipment.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Equipment",
+      href: `/compendium/equipment/${item.slug}`,
+      context: item.category,
+    })),
+    ...rules.map((item) => ({
+      id: item.id,
+      name: item.title,
+      type: "Rule",
+      href: `/compendium/rules/${item.slug}`,
+      context: item.category,
+    })),
+  ];
+}

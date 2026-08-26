@@ -1,5 +1,5 @@
 import type { Monster } from "@/generated/prisma/client";
-import { abilityModifier, parseStatBlockEntries } from "@/domain/monster";
+import { formatAbilityModifier, parseStatBlockEntries } from "@/domain/monster";
 
 function jsonRecord(value: unknown): Record<string, string> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
@@ -48,7 +48,9 @@ export function MonsterStatBlock({ monster }: { monster: Monster }) {
     ["Damage Immunities", monster.damageImmunities.join(", ")],
     ["Condition Immunities", monster.conditionImmunities.join(", ")],
     ["Senses", monster.senses],
+    ["Passive Perception", monster.passivePerception?.toString() ?? ""],
     ["Languages", monster.languages],
+    ["Proficiency Bonus", monster.proficiencyBonus === null ? "" : `+${monster.proficiencyBonus}`],
   ].filter(([, value]) => value);
 
   return (
@@ -56,7 +58,8 @@ export function MonsterStatBlock({ monster }: { monster: Monster }) {
       <header className="statblock-head">
         <h2 className="statblock-name">{monster.name}</h2>
         <p className="muted small">
-          {monster.size} {monster.type}, {monster.alignment}
+          {monster.size} {monster.type}
+          {monster.subtype ? ` (${monster.subtype})` : ""}, {monster.alignment}
         </p>
       </header>
       <div className="statblock-body">
@@ -65,6 +68,7 @@ export function MonsterStatBlock({ monster }: { monster: Monster }) {
             <strong>AC</strong>
             <br />
             {monster.armorClass}
+            {monster.armorClassDescription ? ` (${monster.armorClassDescription})` : ""}
           </div>
           <div>
             <strong>HP</strong>
@@ -87,7 +91,7 @@ export function MonsterStatBlock({ monster }: { monster: Monster }) {
           {abilities.map(([name, score]) => (
             <div key={name}>
               <span className="ability-name">{name}</span>
-              {score} ({abilityModifier(score)})
+              {score} ({formatAbilityModifier(score)})
             </div>
           ))}
         </div>
@@ -98,8 +102,6 @@ export function MonsterStatBlock({ monster }: { monster: Monster }) {
               <dd>{value}</dd>
             </div>
           ))}
-          <dt>Proficiency bonus</dt>
-          <dd>{monster.proficiencyBonus ? `+${monster.proficiencyBonus}` : "—"}</dd>
         </dl>
         <EntrySection title="Traits" entries={monster.traits} />
         <EntrySection title="Actions" entries={monster.actions} />

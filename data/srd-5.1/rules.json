@@ -1,0 +1,30 @@
+[
+  {
+    "slug": "advantage-and-disadvantage",
+    "title": "Advantage and Disadvantage",
+    "category": "Core Rules",
+    "content": "When you have advantage or disadvantage on an ability check, saving throw, or attack roll, roll a second d20. Use the higher roll for advantage and the lower roll for disadvantage. Multiple sources do not add extra dice, and advantage and disadvantage cancel one another.",
+    "sourceReference": "SRD 5.1, Using Ability Scores: Advantage and Disadvantage"
+  },
+  {
+    "slug": "cover",
+    "title": "Cover",
+    "category": "Combat",
+    "content": "A target with half cover gains +2 to Armor Class and Dexterity saving throws. Three-quarters cover grants +5. A target with total cover can't be targeted directly by an attack or spell, although some effects can reach it through an area.",
+    "sourceReference": "SRD 5.1, Combat: Cover"
+  },
+  {
+    "slug": "difficult-terrain",
+    "title": "Difficult Terrain",
+    "category": "Movement",
+    "content": "Every foot of movement in difficult terrain costs 1 extra foot. This applies even when multiple things in a space count as difficult terrain.",
+    "sourceReference": "SRD 5.1, Adventuring: Difficult Terrain"
+  },
+  {
+    "slug": "concentration",
+    "title": "Concentration",
+    "category": "Spellcasting",
+    "content": "Some spells require concentration to remain active. Casting another concentration spell ends the current one. Concentration also ends when incapacitated or killed. When taking damage, make a Constitution saving throw for each source of damage; the DC is 10 or half the damage taken, whichever is higher.",
+    "sourceReference": "SRD 5.1, Spellcasting: Concentration"
+  }
+]
