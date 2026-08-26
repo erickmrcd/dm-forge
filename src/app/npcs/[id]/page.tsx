@@ -5,6 +5,7 @@ import { deleteNpcAction } from "@/app/actions";
 import { DeleteButton } from "@/components/delete-button";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { monsterHref } from "@/domain/monster";
 import { prisma } from "@/lib/prisma";
 
 export default async function NpcPage({
@@ -18,7 +19,11 @@ export default async function NpcPage({
   const { error } = await searchParams;
   const npc = await prisma.npc.findUnique({
     where: { id },
-    include: { campaign: true, scenes: { orderBy: { title: "asc" }, include: { chapter: true } } },
+    include: {
+      campaign: true,
+      baseMonster: true,
+      scenes: { orderBy: { title: "asc" }, include: { chapter: true } },
+    },
   });
   if (!npc) notFound();
   const details = [
@@ -54,6 +59,23 @@ export default async function NpcPage({
           </div>
         ))}
       </dl>
+      {npc.baseMonster ? (
+        <section className="section">
+          <div className="section-heading">
+            <h2 className="section-title">Base statblock</h2>
+          </div>
+          <Link className="card card-link" href={monsterHref(npc.baseMonster)}>
+            <p className="eyebrow">
+              {npc.baseMonster.sourceType === "SRD_5_1" ? "SRD 5.1" : "Homebrew"}
+            </p>
+            <h3 className="card-title">{npc.baseMonster.name}</h3>
+            <p className="muted small">
+              CR {npc.baseMonster.challengeRating} · AC {npc.baseMonster.armorClass} ·{" "}
+              {npc.baseMonster.hitPoints} HP
+            </p>
+          </Link>
+        </section>
+      ) : null}
       {hasStats ? (
         <section className="section">
           <div className="section-heading">

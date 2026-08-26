@@ -15,7 +15,9 @@ function mapToText(value: unknown): string {
 
 export default async function EditMonsterPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const monster = await prisma.monster.findUnique({ where: { id } });
+  const monster = await prisma.monster.findFirst({
+    where: { id, sourceType: "HOMEBREW" },
+  });
   if (!monster) notFound();
   const values = {
     ...monster,

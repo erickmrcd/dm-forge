@@ -1,0 +1,336 @@
+[
+  {
+    "slug": "brown-bear",
+    "name": "Brown Bear",
+    "size": "Large",
+    "type": "beast",
+    "alignment": "unaligned",
+    "armorClass": 11,
+    "armorClassDescription": "natural armor",
+    "hitPoints": 34,
+    "hitDice": "4d10 + 12",
+    "speeds": { "walk": 40, "climb": 30, "hover": false },
+    "strength": 19,
+    "dexterity": 10,
+    "constitution": 16,
+    "intelligence": 2,
+    "wisdom": 13,
+    "charisma": 7,
+    "savingThrows": {},
+    "skills": { "Perception": "+3" },
+    "damageVulnerabilities": [],
+    "damageResistances": [],
+    "damageImmunities": [],
+    "conditionImmunities": [],
+    "senses": "",
+    "passivePerception": 13,
+    "languages": "—",
+    "challengeRatingLabel": "1",
+    "challengeRatingValue": 1,
+    "experiencePoints": 200,
+    "proficiencyBonus": 2,
+    "traits": [
+      {
+        "name": "Keen Smell",
+        "description": "The bear has advantage on Wisdom (Perception) checks that rely on smell."
+      }
+    ],
+    "actions": [
+      {
+        "name": "Multiattack",
+        "description": "The bear makes two attacks: one with its bite and one with its claws."
+      },
+      {
+        "name": "Bite",
+        "description": "Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 8 (1d8 + 4) piercing damage."
+      },
+      {
+        "name": "Claws",
+        "description": "Melee Weapon Attack: +5 to hit, reach 5 ft., one target. Hit: 11 (2d6 + 4) slashing damage."
+      }
+    ],
+    "bonusActions": [],
+    "reactions": [],
+    "legendaryActions": [],
+    "sourceReference": "SRD 5.1, Monsters: Brown Bear"
+  },
+  {
+    "slug": "goblin",
+    "name": "Goblin",
+    "size": "Small",
+    "type": "humanoid",
+    "subtype": "goblinoid",
+    "alignment": "neutral evil",
+    "armorClass": 15,
+    "armorClassDescription": "leather armor, shield",
+    "hitPoints": 7,
+    "hitDice": "2d6",
+    "speeds": { "walk": 30, "hover": false },
+    "strength": 8,
+    "dexterity": 14,
+    "constitution": 10,
+    "intelligence": 10,
+    "wisdom": 8,
+    "charisma": 8,
+    "savingThrows": {},
+    "skills": { "Stealth": "+6" },
+    "damageVulnerabilities": [],
+    "damageResistances": [],
+    "damageImmunities": [],
+    "conditionImmunities": [],
+    "senses": "darkvision 60 ft.",
+    "passivePerception": 9,
+    "languages": "Common, Goblin",
+    "challengeRatingLabel": "1/4",
+    "challengeRatingValue": 0.25,
+    "experiencePoints": 50,
+    "proficiencyBonus": 2,
+    "traits": [],
+    "actions": [
+      {
+        "name": "Scimitar",
+        "description": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) slashing damage."
+      },
+      {
+        "name": "Shortbow",
+        "description": "Ranged Weapon Attack: +4 to hit, range 80/320 ft., one target. Hit: 5 (1d6 + 2) piercing damage."
+      }
+    ],
+    "bonusActions": [
+      {
+        "name": "Nimble Escape",
+        "description": "The goblin can take the Disengage or Hide action as a bonus action on each of its turns."
+      }
+    ],
+    "reactions": [],
+    "legendaryActions": [],
+    "sourceReference": "SRD 5.1, Monsters: Goblin"
+  },
+  {
+    "slug": "skeleton",
+    "name": "Skeleton",
+    "size": "Medium",
+    "type": "undead",
+    "alignment": "lawful evil",
+    "armorClass": 13,
+    "armorClassDescription": "armor scraps",
+    "hitPoints": 13,
+    "hitDice": "2d8 + 4",
+    "speeds": { "walk": 30, "hover": false },
+    "strength": 10,
+    "dexterity": 14,
+    "constitution": 15,
+    "intelligence": 6,
+    "wisdom": 8,
+    "charisma": 5,
+    "savingThrows": {},
+    "skills": {},
+    "damageVulnerabilities": ["bludgeoning"],
+    "damageResistances": [],
+    "damageImmunities": ["poison"],
+    "conditionImmunities": ["exhaustion", "poisoned"],
+    "senses": "darkvision 60 ft.",
+    "passivePerception": 9,
+    "languages": "understands all languages it knew in life but can't speak",
+    "challengeRatingLabel": "1/4",
+    "challengeRatingValue": 0.25,
+    "experiencePoints": 50,
+    "proficiencyBonus": 2,
+    "traits": [],
+    "actions": [
+      {
+        "name": "Shortsword",
+        "description": "Melee Weapon Attack: +4 to hit, reach 5 ft., one target. Hit: 5 (1d6 + 2) piercing damage."
+      },
+      {
+        "name": "Shortbow",
+        "description": "Ranged Weapon Attack: +4 to hit, range 80/320 ft., one target. Hit: 5 (1d6 + 2) piercing damage."
+      }
+    ],
+    "bonusActions": [],
+    "reactions": [],
+    "legendaryActions": [],
+    "sourceReference": "SRD 5.1, Monsters: Skeleton"
+  },
+  {
+    "slug": "zombie",
+    "name": "Zombie",
+    "size": "Medium",
+    "type": "undead",
+    "alignment": "neutral evil",
+    "armorClass": 8,
+    "hitPoints": 22,
+    "hitDice": "3d8 + 9",
+    "speeds": { "walk": 20, "hover": false },
+    "strength": 13,
+    "dexterity": 6,
+    "constitution": 16,
+    "intelligence": 3,
+    "wisdom": 6,
+    "charisma": 5,
+    "savingThrows": { "Wis": "+0" },
+    "skills": {},
+    "damageVulnerabilities": [],
+    "damageResistances": [],
+    "damageImmunities": ["poison"],
+    "conditionImmunities": ["poisoned"],
+    "senses": "darkvision 60 ft.",
+    "passivePerception": 8,
+    "languages": "understands the languages it knew in life but can't speak",
+    "challengeRatingLabel": "1/4",
+    "challengeRatingValue": 0.25,
+    "experiencePoints": 50,
+    "proficiencyBonus": 2,
+    "traits": [
+      {
+        "name": "Undead Fortitude",
+        "description": "If damage reduces the zombie to 0 hit points, it must make a Constitution saving throw with a DC of 5 + the damage taken, unless the damage is radiant or from a critical hit. On a success, the zombie drops to 1 hit point instead."
+      }
+    ],
+    "actions": [
+      {
+        "name": "Slam",
+        "description": "Melee Weapon Attack: +3 to hit, reach 5 ft., one target. Hit: 4 (1d6 + 1) bludgeoning damage."
+      }
+    ],
+    "bonusActions": [],
+    "reactions": [],
+    "legendaryActions": [],
+    "sourceReference": "SRD 5.1, Monsters: Zombie"
+  },
+  {
+    "slug": "owlbear",
+    "name": "Owlbear",
+    "size": "Large",
+    "type": "monstrosity",
+    "alignment": "unaligned",
+    "armorClass": 13,
+    "armorClassDescription": "natural armor",
+    "hitPoints": 59,
+    "hitDice": "7d10 + 21",
+    "speeds": { "walk": 40, "hover": false },
+    "strength": 20,
+    "dexterity": 12,
+    "constitution": 17,
+    "intelligence": 3,
+    "wisdom": 12,
+    "charisma": 7,
+    "savingThrows": {},
+    "skills": { "Perception": "+3" },
+    "damageVulnerabilities": [],
+    "damageResistances": [],
+    "damageImmunities": [],
+    "conditionImmunities": [],
+    "senses": "darkvision 60 ft.",
+    "passivePerception": 13,
+    "languages": "—",
+    "challengeRatingLabel": "3",
+    "challengeRatingValue": 3,
+    "experiencePoints": 700,
+    "proficiencyBonus": 2,
+    "traits": [
+      {
+        "name": "Keen Sight and Smell",
+        "description": "The owlbear has advantage on Wisdom (Perception) checks that rely on sight or smell."
+      }
+    ],
+    "actions": [
+      {
+        "name": "Multiattack",
+        "description": "The owlbear makes two attacks: one with its beak and one with its claws."
+      },
+      {
+        "name": "Beak",
+        "description": "Melee Weapon Attack: +7 to hit, reach 5 ft., one creature. Hit: 10 (1d10 + 5) piercing damage."
+      },
+      {
+        "name": "Claws",
+        "description": "Melee Weapon Attack: +7 to hit, reach 5 ft., one target. Hit: 14 (2d8 + 5) slashing damage."
+      }
+    ],
+    "bonusActions": [],
+    "reactions": [],
+    "legendaryActions": [],
+    "sourceReference": "SRD 5.1, Monsters: Owlbear"
+  },
+  {
+    "slug": "adult-red-dragon",
+    "name": "Adult Red Dragon",
+    "size": "Huge",
+    "type": "dragon",
+    "alignment": "chaotic evil",
+    "armorClass": 19,
+    "armorClassDescription": "natural armor",
+    "hitPoints": 256,
+    "hitDice": "19d12 + 133",
+    "speeds": { "walk": 40, "climb": 40, "fly": 80, "hover": false },
+    "strength": 27,
+    "dexterity": 10,
+    "constitution": 25,
+    "intelligence": 16,
+    "wisdom": 13,
+    "charisma": 21,
+    "savingThrows": { "Dex": "+6", "Con": "+13", "Wis": "+7", "Cha": "+11" },
+    "skills": { "Perception": "+13", "Stealth": "+6" },
+    "damageVulnerabilities": [],
+    "damageResistances": [],
+    "damageImmunities": ["fire"],
+    "conditionImmunities": [],
+    "senses": "blindsight 60 ft., darkvision 120 ft.",
+    "passivePerception": 23,
+    "languages": "Common, Draconic",
+    "challengeRatingLabel": "17",
+    "challengeRatingValue": 17,
+    "experiencePoints": 18000,
+    "proficiencyBonus": 6,
+    "traits": [
+      {
+        "name": "Legendary Resistance (3/Day)",
+        "description": "If the dragon fails a saving throw, it can choose to succeed instead."
+      }
+    ],
+    "actions": [
+      {
+        "name": "Multiattack",
+        "description": "The dragon can use its Frightful Presence. It then makes three attacks: one with its bite and two with its claws."
+      },
+      {
+        "name": "Bite",
+        "description": "Melee Weapon Attack: +14 to hit, reach 10 ft., one target. Hit: 19 (2d10 + 8) piercing damage plus 7 (2d6) fire damage."
+      },
+      {
+        "name": "Claw",
+        "description": "Melee Weapon Attack: +14 to hit, reach 5 ft., one target. Hit: 15 (2d6 + 8) slashing damage."
+      },
+      {
+        "name": "Tail",
+        "description": "Melee Weapon Attack: +14 to hit, reach 15 ft., one target. Hit: 17 (2d8 + 8) bludgeoning damage."
+      },
+      {
+        "name": "Frightful Presence",
+        "description": "Each creature of the dragon's choice that is within 120 feet of the dragon and aware of it must succeed on a DC 19 Wisdom saving throw or become frightened for 1 minute. The creature repeats the save at the end of each turn, and on success is immune to this dragon's Frightful Presence for 24 hours."
+      },
+      {
+        "name": "Fire Breath (Recharge 5–6)",
+        "description": "The dragon exhales fire in a 60-foot cone. Each creature in that area makes a DC 21 Dexterity saving throw, taking 63 (18d6) fire damage on a failed save, or half as much on a successful one."
+      }
+    ],
+    "bonusActions": [],
+    "reactions": [],
+    "legendaryActions": [
+      {
+        "name": "Detect",
+        "description": "The dragon makes a Wisdom (Perception) check."
+      },
+      {
+        "name": "Tail Attack",
+        "description": "The dragon makes a tail attack."
+      },
+      {
+        "name": "Wing Attack (Costs 2 Actions)",
+        "description": "Each creature within 10 feet must succeed on a DC 22 Dexterity saving throw or take 15 (2d6 + 8) bludgeoning damage and be knocked prone. The dragon can then fly up to half its flying speed."
+      }
+    ],
+    "sourceReference": "SRD 5.1, Monsters: Adult Red Dragon"
+  }
+]

@@ -1,0 +1,92 @@
+[
+  {
+    "slug": "blinded",
+    "name": "Blinded",
+    "description": "• A blinded creature can't see and automatically fails any ability check that requires sight.\n• Attack rolls against the creature have advantage, and the creature's attack rolls have disadvantage.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "charmed",
+    "name": "Charmed",
+    "description": "• A charmed creature can't attack the charmer or target the charmer with harmful abilities or magical effects.\n• The charmer has advantage on any ability check to interact socially with the creature.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "deafened",
+    "name": "Deafened",
+    "description": "• A deafened creature can't hear and automatically fails any ability check that requires hearing.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "exhaustion",
+    "name": "Exhaustion",
+    "description": "Exhaustion is measured in six levels. Its cumulative effects are: 1 disadvantage on ability checks; 2 speed halved; 3 disadvantage on attack rolls and saving throws; 4 hit point maximum halved; 5 speed reduced to 0; 6 death. Finishing a long rest reduces exhaustion by 1 if the creature has also ingested food and drink.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "frightened",
+    "name": "Frightened",
+    "description": "• A frightened creature has disadvantage on ability checks and attack rolls while the source of its fear is within line of sight.\n• The creature can't willingly move closer to the source of its fear.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "grappled",
+    "name": "Grappled",
+    "description": "• A grappled creature's speed becomes 0, and it can't benefit from any bonus to its speed.\n• The condition ends if the grappler is incapacitated.\n• The condition also ends if an effect removes the grappled creature from the reach of the grappler or grappling effect.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "incapacitated",
+    "name": "Incapacitated",
+    "description": "• An incapacitated creature can't take actions or reactions.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "invisible",
+    "name": "Invisible",
+    "description": "• An invisible creature is impossible to see without magic or a special sense. For hiding, it is heavily obscured. Its location can be detected by noise or tracks.\n• Attack rolls against it have disadvantage, and its attack rolls have advantage.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "paralyzed",
+    "name": "Paralyzed",
+    "description": "• A paralyzed creature is incapacitated and can't move or speak.\n• It automatically fails Strength and Dexterity saving throws.\n• Attack rolls against it have advantage.\n• An attack that hits is a critical hit if the attacker is within 5 feet.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "petrified",
+    "name": "Petrified",
+    "description": "• The creature and its nonmagical carried objects become a solid inanimate substance; its weight increases tenfold and it ceases aging.\n• It is incapacitated, can't move or speak, and is unaware of its surroundings.\n• Attacks against it have advantage.\n• It automatically fails Strength and Dexterity saves.\n• It has resistance to all damage and is immune to poison and disease while existing effects are suspended.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "poisoned",
+    "name": "Poisoned",
+    "description": "• A poisoned creature has disadvantage on attack rolls and ability checks.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "prone",
+    "name": "Prone",
+    "description": "• A prone creature can only crawl unless it stands up.\n• It has disadvantage on attack rolls.\n• Attacks against it have advantage within 5 feet; otherwise the attack roll has disadvantage.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "restrained",
+    "name": "Restrained",
+    "description": "• A restrained creature's speed becomes 0 and it can't benefit from bonuses to speed.\n• Attacks against it have advantage, and its attacks have disadvantage.\n• It has disadvantage on Dexterity saving throws.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "stunned",
+    "name": "Stunned",
+    "description": "• A stunned creature is incapacitated, can't move, and can speak only falteringly.\n• It automatically fails Strength and Dexterity saving throws.\n• Attack rolls against it have advantage.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  },
+  {
+    "slug": "unconscious",
+    "name": "Unconscious",
+    "description": "• An unconscious creature is incapacitated, can't move or speak, and is unaware of its surroundings.\n• It drops what it is holding and falls prone.\n• It automatically fails Strength and Dexterity saves.\n• Attacks against it have advantage.\n• A hit is a critical hit if the attacker is within 5 feet.",
+    "sourceReference": "SRD 5.1, Appendix PH-A: Conditions"
+  }
+]

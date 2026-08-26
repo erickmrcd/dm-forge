@@ -21,6 +21,11 @@ enum ClueVisibility {
   HIDDEN
 }
 
+enum SourceType {
+  SRD_5_1
+  HOMEBREW
+}
+
 model Campaign {
   id          String      @id @default(cuid())
   name        String
@@ -88,44 +93,56 @@ model Scene {
 }
 
 model Npc {
-  id           String   @id @default(cuid())
-  campaignId   String
-  campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  name         String
-  title        String   @default("")
-  description  String   @default("")
-  appearance   String   @default("")
-  personality  String   @default("")
-  motivation   String   @default("")
-  secret       String   @default("")
-  notes        String   @default("")
-  armorClass   Int?
-  hitPoints    Int?
-  speed        String?
-  strength     Int?
-  dexterity    Int?
-  constitution Int?
-  intelligence Int?
-  wisdom       Int?
-  charisma     Int?
-  scenes       Scene[]
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id            String   @id @default(cuid())
+  campaignId    String
+  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  name          String
+  title         String   @default("")
+  description   String   @default("")
+  appearance    String   @default("")
+  personality   String   @default("")
+  motivation    String   @default("")
+  secret        String   @default("")
+  notes         String   @default("")
+  armorClass    Int?
+  hitPoints     Int?
+  speed         String?
+  strength      Int?
+  dexterity     Int?
+  constitution  Int?
+  intelligence  Int?
+  wisdom        Int?
+  charisma      Int?
+  baseMonsterId String?
+  baseMonster   Monster? @relation("NpcBaseMonster", fields: [baseMonsterId], references: [id], onDelete: SetNull)
+  scenes        Scene[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@index([campaignId])
   @@index([name])
+  @@index([baseMonsterId])
 }
 
 model Monster {
   id                    String             @id @default(cuid())
+  slug                  String             @unique
   name                  String
   size                  String
   type                  String
+  subtype               String?
   alignment             String
   armorClass            Int
+  armorClassDescription String?
   hitPoints             Int
   hitDice               String
   speed                 String
+  walkSpeed             Int?
+  flySpeed              Int?
+  swimSpeed             Int?
+  climbSpeed            Int?
+  burrowSpeed           Int?
+  hover                 Boolean            @default(false)
   strength              Int
   dexterity             Int
   constitution          Int
@@ -133,6 +150,7 @@ model Monster {
   wisdom                Int
   charisma              Int
   challengeRating       String
+  challengeRatingValue  Decimal            @db.Decimal(6, 3)
   proficiencyBonus      Int?
   experiencePoints      Int?
   savingThrows          Json               @default("{}")
@@ -142,19 +160,75 @@ model Monster {
   damageImmunities      String[]           @default([])
   conditionImmunities   String[]           @default([])
   senses                String             @default("")
+  passivePerception     Int?
   languages             String             @default("")
   traits                Json               @default("[]")
   actions               Json               @default("[]")
   bonusActions          Json               @default("[]")
   reactions             Json               @default("[]")
   legendaryActions      Json               @default("[]")
-  source                String             @default("")
+  sourceType            SourceType         @default(HOMEBREW)
+  sourceReference       String             @default("")
   notes                 String             @default("")
   encounters            EncounterMonster[]
+  baseNpcs              Npc[]              @relation("NpcBaseMonster")
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
 
   @@index([name])
+  @@index([challengeRatingValue])
+  @@index([type])
+  @@index([size])
+  @@index([sourceType])
+}
+
+model Condition {
+  id              String     @id @default(cuid())
+  slug            String     @unique
+  name            String
+  description     String
+  sourceType      SourceType @default(SRD_5_1)
+  sourceReference String
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([name])
+  @@index([sourceType])
+}
+
+model Equipment {
+  id              String     @id @default(cuid())
+  slug            String     @unique
+  name            String
+  category        String
+  description     String     @default("")
+  cost            String?
+  weight          Decimal?   @db.Decimal(8, 2)
+  properties      Json       @default("[]")
+  sourceType      SourceType @default(SRD_5_1)
+  sourceReference String
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([name])
+  @@index([category])
+  @@index([sourceType])
+}
+
+model RuleArticle {
+  id              String     @id @default(cuid())
+  slug            String     @unique
+  title           String
+  category        String
+  content         String
+  sourceType      SourceType @default(SRD_5_1)
+  sourceReference String
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([title])
+  @@index([category])
+  @@index([sourceType])
 }
 
 model Encounter {

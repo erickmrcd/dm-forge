@@ -12,10 +12,16 @@ export default async function NewNpcPage({
   searchParams: Promise<{ campaignId?: string }>;
 }) {
   const { campaignId } = await searchParams;
-  const campaigns = await prisma.campaign.findMany({
-    orderBy: { name: "asc" },
-    select: { id: true, name: true },
-  });
+  const [campaigns, monsters] = await Promise.all([
+    prisma.campaign.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    }),
+    prisma.monster.findMany({
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, sourceType: true },
+    }),
+  ]);
   return (
     <>
       <PageHeader eyebrow="Knowledge base" title="New NPC" />
@@ -26,7 +32,7 @@ export default async function NewNpcPage({
       ) : (
         <EntityForm
           action={createNpcAction}
-          fields={npcFields(campaigns)}
+          fields={npcFields(campaigns, monsters)}
           values={{ campaignId: campaignId ?? campaigns[0]!.id }}
           submitLabel="Create NPC"
           cancelHref="/npcs"

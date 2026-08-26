@@ -82,6 +82,7 @@ describe.sequential("DM Forge persistence", () => {
   it("creates an Encounter with a Monster participant", async () => {
     const monster = await prisma.monster.create({
       data: {
+        slug: `${marker.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-monster`,
         name: `${marker} monster`,
         size: "Medium",
         type: "construct",
@@ -97,6 +98,7 @@ describe.sequential("DM Forge persistence", () => {
         wisdom: 10,
         charisma: 5,
         challengeRating: "2",
+        challengeRatingValue: 2,
         experiencePoints: 450,
       },
     });

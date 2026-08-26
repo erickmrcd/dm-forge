@@ -1,6 +1,9 @@
 import type { FormField } from "@/components/entity-form";
 
-export function npcFields(campaigns: Array<{ id: string; name: string }>): FormField[] {
+export function npcFields(
+  campaigns: Array<{ id: string; name: string }>,
+  monsters: Array<{ id: string; name: string; sourceType: "SRD_5_1" | "HOMEBREW" }> = [],
+): FormField[] {
   return [
     {
       name: "campaignId",
@@ -18,6 +21,19 @@ export function npcFields(campaigns: Array<{ id: string; name: string }>): FormF
     { name: "motivation", label: "Motivation", type: "textarea", wide: true },
     { name: "secret", label: "Secret (DM only)", type: "textarea", wide: true },
     { name: "notes", label: "Notes", type: "textarea", wide: true },
+    {
+      name: "baseMonsterId",
+      label: "Base statblock (optional)",
+      type: "select",
+      wide: true,
+      options: [
+        { label: "No base statblock", value: "" },
+        ...monsters.map((monster) => ({
+          label: `${monster.name} · ${monster.sourceType === "SRD_5_1" ? "SRD 5.1" : "Homebrew"}`,
+          value: monster.id,
+        })),
+      ],
+    },
     { name: "armorClass", label: "Armor class", type: "number", min: 0, max: 40 },
     { name: "hitPoints", label: "Hit points", type: "number", min: 0 },
     { name: "speed", label: "Speed", placeholder: "30 ft." },

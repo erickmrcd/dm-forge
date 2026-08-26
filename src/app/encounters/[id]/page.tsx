@@ -9,6 +9,7 @@ import {
 import { DeleteButton } from "@/components/delete-button";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { monsterHref } from "@/domain/monster";
 import { prisma } from "@/lib/prisma";
 
 export default async function EncounterPage({
@@ -69,13 +70,14 @@ export default async function EncounterPage({
           <div className="list">
             {encounter.monsters.map((participant) => (
               <div className="list-item" key={participant.id}>
-                <Link href={`/monsters/${participant.monsterId}`}>
+                <Link href={monsterHref(participant.monster)}>
                   <strong>
                     {participant.quantity} × {participant.monster.name}
                   </strong>
                   <div className="muted small">
                     CR {participant.monster.challengeRating} ·{" "}
-                    {participant.monster.experiencePoints?.toLocaleString() ?? "—"} XP each
+                    {participant.monster.experiencePoints?.toLocaleString() ?? "—"} XP each ·{" "}
+                    {participant.monster.sourceType === "SRD_5_1" ? "SRD 5.1" : "Homebrew"}
                     {participant.notes ? ` · ${participant.notes}` : ""}
                   </div>
                 </Link>
@@ -103,7 +105,8 @@ export default async function EncounterPage({
             </option>
             {monsters.map((monster) => (
               <option value={monster.id} key={monster.id}>
-                {monster.name} (CR {monster.challengeRating})
+                {monster.name} (CR {monster.challengeRating} ·{" "}
+                {monster.sourceType === "SRD_5_1" ? "SRD" : "Homebrew"})
               </option>
             ))}
           </select>
