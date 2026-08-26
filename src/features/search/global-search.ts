@@ -106,7 +106,12 @@ export async function globalSearch(
     ...monsters.map((item) => ({
       id: item.id,
       name: item.name,
-      type: item.sourceType === "SRD_5_1" ? "Monster · SRD 5.1" : "Monster · Homebrew",
+      type:
+        item.sourceType === "SRD_5_1"
+          ? "Monster · SRD 5.1"
+          : item.sourceType === "PRIVATE_PDF"
+            ? "Monster · Private PDF"
+            : "Monster · Homebrew",
       href: monsterHref(item),
       context: `CR ${item.challengeRating}`,
     })),

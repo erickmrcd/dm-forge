@@ -4,6 +4,8 @@ DM Forge is a personal web application for Dungeon Masters running D&D 5e. It or
 
 Version 0.2 adds a read-only, 2014-compatible SRD 5.1 compendium for monsters, conditions, basic equipment, and selected rules. User-created monsters remain an independent, editable homebrew library. Compendium monsters can be used directly by NPCs and encounters without copying their statblocks.
 
+Version 0.2.1 adds private, local monster PDF import. User-provided native, scanned, and hybrid PDFs are processed with PyMuPDF and optional local Tesseract OCR, persisted as reviewable candidates, and imported with explicit duplicate resolution and page-level provenance. Documents and extracted artifacts remain outside Git under private storage.
+
 ## Stack
 
 - Node.js 24 LTS recommended (22.12+ supported)
@@ -19,11 +21,14 @@ Version 0.2 adds a read-only, 2014-compatible SRD 5.1 compendium for monsters, c
 
 Requirements: Docker Desktop (or Docker Engine), Node.js LTS, and pnpm via Corepack.
 
+PDF import additionally requires Python 3.11+. Tesseract with English and/or Spanish language data is optional for native-text PDFs and required for scanned pages. See [private PDF import](docs/pdf-import.md).
+
 ```bash
 corepack enable
 cp .env.example .env
 docker compose up -d
 pnpm install
+python -m pip install -r tools/pdf_import/requirements.txt
 pnpm db:migrate
 pnpm db:seed
 pnpm srd:import
@@ -38,18 +43,20 @@ The Compose service exposes PostgreSQL on `localhost:5432`. Its development-only
 
 `prisma/schema.prisma` is the persistence source of truth. `pnpm db:migrate` applies committed migrations in development, `pnpm db:seed` runs `prisma/seed.ts`, and `pnpm srd:import` validates the local JSON in `data/srd-5.1` before upserting it. Prisma Client is generated automatically after install.
 
-| Command           | Purpose                                             |
-| ----------------- | --------------------------------------------------- |
-| `pnpm dev`        | Start the development server                        |
-| `pnpm build`      | Create a production build                           |
-| `pnpm lint`       | Run strict ESLint checks                            |
-| `pnpm test`       | Run unit and PostgreSQL integration tests           |
-| `pnpm format`     | Format the repository                               |
-| `pnpm db:migrate` | Apply/create development migrations                 |
-| `pnpm db:seed`    | Load the fictional demo campaign                    |
-| `pnpm srd:import` | Validate and idempotently import the SRD compendium |
-| `pnpm db:studio`  | Open Prisma Studio                                  |
-| `pnpm db:reset`   | Reset, migrate, and reseed the development DB       |
+| Command           | Purpose                                                |
+| ----------------- | ------------------------------------------------------ |
+| `pnpm dev`        | Start the development server                           |
+| `pnpm build`      | Create a production build                              |
+| `pnpm lint`       | Run strict ESLint checks                               |
+| `pnpm test`       | Run unit and PostgreSQL integration tests              |
+| `pnpm format`     | Format the repository                                  |
+| `pnpm db:migrate` | Apply/create development migrations                    |
+| `pnpm db:seed`    | Load the fictional demo campaign                       |
+| `pnpm srd:import` | Validate and idempotently import the SRD compendium    |
+| `pnpm pdf:check`  | Check Python, PyMuPDF, Tesseract, and OCR languages    |
+| `pnpm pdf:test`   | Test native, scanned, hybrid, layout, and parser paths |
+| `pnpm db:studio`  | Open Prisma Studio                                     |
+| `pnpm db:reset`   | Reset, migrate, and reseed the development DB          |
 
 Run tests after `docker compose up -d` and `pnpm db:migrate`. Integration tests create uniquely named records and remove them when finished; they do not delete seed or compendium data.
 
@@ -61,14 +68,16 @@ prisma/             Schema, migrations, and fictional demo seed
 scripts/            Reproducible SRD import entry point
 src/app/            App Router pages and Server Actions
 src/components/     Shared interface and statblock components
-src/features/       Domain UI, compendium import, and global search
+src/features/       Domain UI, compendium import, PDF import, and search
 src/domain/         Framework-independent domain helpers
 src/lib/            Prisma, validation, and formatting
+tools/pdf_import/   Local Python extraction, OCR, layout, and parser worker
+storage/private/    Ignored local PDFs and extraction artifacts
 tests/              Unit and PostgreSQL integration tests
 docs/               Architecture and domain documentation
 ```
 
-See [architecture](docs/architecture.md), [domain model](docs/domain-model.md), and [SRD compendium](docs/srd-compendium.md) for design details.
+See [architecture](docs/architecture.md), [domain model](docs/domain-model.md), [SRD compendium](docs/srd-compendium.md), and [private PDF import](docs/pdf-import.md) for design details.
 
 The `pnpm.overrides` entry pins `deepmerge-ts` to its patched 8.x line because Prisma CLI 7.10 otherwise resolves a version affected by GHSA-ggr8-5vv4-36mx.
 
@@ -78,4 +87,4 @@ Some compendium data is adapted from the System Reference Document 5.1 and used 
 
 ## Current limits
 
-There is no authentication, multiplayer collaboration, VTT, combat tracker, automated rules engine, encounter difficulty calculator, party builder, Run Mode, Adventure Graph, proprietary rulebook content, or AI. The bundled data is a verified SRD 5.1 subset rather than the whole document. Equipment and Rules are intentionally focused references. NPC statblock bases do not yet support overrides or duplication. Encounter XP remains an unadjusted sum of available per-monster XP.
+There is no authentication, multiplayer collaboration, VTT, combat tracker, automated rules engine, encounter difficulty calculator, party builder, Run Mode, Adventure Graph, bundled proprietary rulebook content, cloud document storage, scraping, or AI. PDF extraction is intentionally limited to monster statblocks and uses heuristic two-column layout reconstruction; difficult scans or blocks split across pages may require future parser work. The bundled data is a verified SRD 5.1 subset rather than the whole document. Equipment and Rules are intentionally focused references. NPC statblock bases do not yet support overrides or duplication. Encounter XP remains an unadjusted sum of available per-monster XP.

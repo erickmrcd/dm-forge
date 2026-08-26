@@ -76,31 +76,81 @@ def run(document: Path, job_id: str, output_directory: Path, language: str, time
     )
     normalize_document_layout(pages)
     detected = MonsterBlockDetector().detect(pages)
+    progress(
+        {
+            "stage": "PARSING",
+            "totalPages": len(pages),
+            "processedPages": len(pages),
+            "nativePages": sum(page.extraction_method == "NATIVE" for page in pages),
+            "ocrPages": sum(page.extraction_method == "OCR" for page in pages),
+            "failedPages": sum(page.error is not None for page in pages),
+            "detectedCandidates": len(detected),
+        }
+    )
     parser = MonsterStatBlockParser()
     candidates = []
     for detected_candidate in detected:
-        parsed = parser.parse(detected_candidate["rawText"])
-        issues = validate_monster(parsed)
-        confidence = score_candidate(
-            parsed,
-            issues,
-            detected_candidate["detectionConfidence"],
-            detected_candidate["ocrConfidence"],
-        )
-        errors = [item for item in issues if item["severity"] == "INVALID"]
-        warnings = [item for item in issues if item["severity"] == "WARNING"]
-        candidates.append(
-            {
-                **detected_candidate,
-                "parsedData": parsed,
-                "fieldConfidence": confidence["fields"],
-                "confidence": confidence["overall"],
-                "confidenceLevel": confidence["level"],
-                "status": "NEEDS_REVIEW" if errors or warnings or confidence["level"] == "LOW" else "PARSED",
-                "validationErrors": errors,
-                "warnings": warnings,
-            }
-        )
+        try:
+            parsed = parser.parse(detected_candidate["rawText"])
+            issues = validate_monster(parsed)
+            confidence = score_candidate(
+                parsed,
+                issues,
+                detected_candidate["detectionConfidence"],
+                detected_candidate["ocrConfidence"],
+            )
+            errors = [item for item in issues if item["severity"] == "INVALID"]
+            warnings = [item for item in issues if item["severity"] == "WARNING"]
+            candidates.append(
+                {
+                    **detected_candidate,
+                    "parsedData": parsed,
+                    "fieldConfidence": confidence["fields"],
+                    "confidence": confidence["overall"],
+                    "confidenceLevel": confidence["level"],
+                    "status": "NEEDS_REVIEW" if errors or warnings or confidence["level"] == "LOW" else "PARSED",
+                    "validationErrors": errors,
+                    "warnings": warnings,
+                }
+            )
+        except Exception as error:  # one malformed block must not discard other candidates
+            logger.warning(
+                "job=%s page=%s stage=parse error=%s",
+                job_id,
+                detected_candidate["sourcePageStart"],
+                type(error).__name__,
+            )
+            candidates.append(
+                {
+                    **detected_candidate,
+                    "parsedData": parser.parse(""),
+                    "fieldConfidence": {},
+                    "confidence": 0,
+                    "confidenceLevel": "LOW",
+                    "status": "FAILED",
+                    "validationErrors": [
+                        {
+                            "severity": "INVALID",
+                            "field": "candidate",
+                            "code": "PARSER_FAILURE",
+                            "message": "The deterministic parser could not process this detected block.",
+                        }
+                    ],
+                    "warnings": [],
+                }
+            )
+
+    progress(
+        {
+            "stage": "VALIDATING",
+            "totalPages": len(pages),
+            "processedPages": len(pages),
+            "nativePages": sum(page.extraction_method == "NATIVE" for page in pages),
+            "ocrPages": sum(page.extraction_method == "OCR" for page in pages),
+            "failedPages": sum(page.error is not None for page in pages),
+            "detectedCandidates": len(candidates),
+        }
+    )
 
     native_pages = sum(page.extraction_method == "NATIVE" for page in pages)
     ocr_pages = sum(page.extraction_method == "OCR" for page in pages)
@@ -119,9 +169,11 @@ def run(document: Path, job_id: str, output_directory: Path, language: str, time
             "ocrPages": ocr_pages,
             "failedPages": failed_pages,
             "detectedCandidates": len(candidates),
-            "validCandidates": sum(not item["validationErrors"] for item in candidates),
+            "validCandidates": sum(
+                not item["validationErrors"] and item["status"] != "FAILED" for item in candidates
+            ),
             "reviewCandidates": sum(item["status"] == "NEEDS_REVIEW" for item in candidates),
-            "failedCandidates": 0,
+            "failedCandidates": sum(item["status"] == "FAILED" for item in candidates),
         },
         "pageErrors": [
             {"pageNumber": page.page_number, "message": page.error} for page in pages if page.error

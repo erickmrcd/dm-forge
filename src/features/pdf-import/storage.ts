@@ -1,32 +1,19 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { PrivateStorageError, resolvePathInsideRoot } from "./private-path";
 
-export class PrivateStorageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PrivateStorageError";
-  }
-}
+export { PrivateStorageError } from "./private-path";
 
 export function privateStorageRoot(): string {
   const configured = process.env.PRIVATE_STORAGE_PATH?.trim() || "storage/private";
-  return path.resolve(process.cwd(), configured);
+  return path.resolve(/* turbopackIgnore: true */ process.cwd(), configured);
 }
 
 export function resolvePrivatePath(relativePath: string): string {
-  if (!relativePath || path.isAbsolute(relativePath)) {
-    throw new PrivateStorageError("Private storage paths must be non-empty relative paths.");
-  }
-  const root = privateStorageRoot();
-  const resolved = path.resolve(root, relativePath);
-  const relation = path.relative(root, resolved);
-  if (relation.startsWith("..") || path.isAbsolute(relation)) {
-    throw new PrivateStorageError("The requested path is outside private storage.");
-  }
-  return resolved;
+  return resolvePathInsideRoot(privateStorageRoot(), relativePath);
 }
 
 export async function ensurePrivateStorage(): Promise<void> {
@@ -39,8 +26,12 @@ export async function ensurePrivateStorage(): Promise<void> {
 
 export function sanitizeOriginalFilename(filename: string): string {
   const base = path.basename(filename).replace(/[\u0000-\u001f\u007f]/g, "");
-  const safe = base.replace(/[^a-zA-Z0-9._ ()\-áéíóúüñÁÉÍÓÚÜÑ]/g, "_").slice(0, 240);
+  const safe = base.replace(/[^\p{L}\p{N}._ ()-]/gu, "_").slice(0, 240);
   return safe || "document.pdf";
+}
+
+export function pdfSha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 export function maximumPdfBytes(): number {
@@ -83,8 +74,17 @@ export async function storePdf(bytes: Uint8Array): Promise<{
     storedFilename,
     storagePath,
     absolutePath,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256: pdfSha256(bytes),
   };
+}
+
+export async function removePrivateFile(relativePath: string): Promise<void> {
+  const absolutePath = resolvePrivatePath(relativePath);
+  try {
+    await unlink(absolutePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 export function jobStorageDirectory(jobId: string): string {
@@ -92,4 +92,8 @@ export function jobStorageDirectory(jobId: string): string {
     throw new PrivateStorageError("Invalid import job identifier.");
   }
   return resolvePrivatePath(path.posix.join("imports", jobId));
+}
+
+export async function removeJobArtifacts(jobId: string): Promise<void> {
+  await rm(jobStorageDirectory(jobId), { recursive: true, force: true });
 }

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { closeSync, createWriteStream, readFileSync } from "node:fs";
+import { createWriteStream, readFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -8,6 +8,7 @@ import type { ImportJobStatus, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { jobStorageDirectory, resolvePrivatePath } from "./storage";
 import { workerResultSchema } from "./schemas";
+import { normalizedMonsterName } from "./monster-data";
 
 const ACTIVE_STAGES = new Set<ImportJobStatus>([
   "ANALYZING",
@@ -20,15 +21,6 @@ const ACTIVE_STAGES = new Set<ImportJobStatus>([
 
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-function normalizedName(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
 async function synchronizeProgress(jobId: string, progressPath: string): Promise<void> {
   let value: Record<string, unknown>;
   try {
@@ -39,7 +31,9 @@ async function synchronizeProgress(jobId: string, progressPath: string): Promise
   const stage = typeof value.stage === "string" ? (value.stage as ImportJobStatus) : "ANALYZING";
   const status = ACTIVE_STAGES.has(stage) ? stage : "ANALYZING";
   const integer = (key: string) =>
-    typeof value[key] === "number" && Number.isInteger(value[key]) ? (value[key] as number) : undefined;
+    typeof value[key] === "number" && Number.isInteger(value[key])
+      ? (value[key] as number)
+      : undefined;
   await prisma.importJob.updateMany({
     where: { id: jobId, status: { notIn: ["FAILED", "CANCELLED", "COMPLETED"] } },
     data: {
@@ -49,6 +43,7 @@ async function synchronizeProgress(jobId: string, progressPath: string): Promise
       nativePages: integer("nativePages"),
       ocrPages: integer("ocrPages"),
       failedPages: integer("failedPages"),
+      detectedCandidates: integer("detectedCandidates"),
     },
   });
 }
@@ -67,7 +62,7 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     where: { id: jobId },
     include: { sourceDocument: { include: { sourceBook: true } } },
   });
-  if (!job || job.status === "CANCELLED") return;
+  if (!job || job.status !== "QUEUED") return;
   if (!job.sourceDocument.sourceBook) throw new Error("The import document has no source book.");
 
   const documentPath = resolvePrivatePath(job.sourceDocument.storagePath);
@@ -93,6 +88,7 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
   const python = process.env.PDF_WORKER_PYTHON?.trim() || "python";
   const timeoutSeconds = Math.max(5, Number(process.env.PDF_PAGE_TIMEOUT_SECONDS ?? 60));
   const worker = spawn(
+    /* turbopackIgnore: true */
     python,
     [
       path.resolve(process.cwd(), "tools/pdf_import/process.py"),
@@ -111,7 +107,11 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
   );
 
   const maximumMinutes = Math.max(1, Number(process.env.PDF_JOB_TIMEOUT_MINUTES ?? 120));
-  const timeout = setTimeout(() => worker.kill(), maximumMinutes * 60_000);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    worker.kill();
+  }, maximumMinutes * 60_000);
   const exit = new Promise<number>((resolve) => {
     worker.once("error", () => resolve(-1));
     worker.once("exit", (code) => resolve(code ?? -1));
@@ -125,7 +125,12 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
   log.end();
 
   if (exitCode !== 0) {
-    const message = workerError(errorPath, `PDF worker exited with code ${exitCode}.`);
+    const message = workerError(
+      errorPath,
+      timedOut
+        ? `PDF processing exceeded the configured ${maximumMinutes} minute job limit.`
+        : `PDF worker exited with code ${exitCode}.`,
+    );
     await prisma.$transaction([
       prisma.importJob.update({
         where: { id: job.id },
@@ -141,17 +146,27 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
 
   const result = workerResultSchema.parse(JSON.parse(await readFile(resultPath, "utf8")));
   if (result.jobId !== job.id) throw new Error("Worker result job identifier mismatch.");
-  const names = [...new Set(result.candidates.map((candidate) => normalizedName(candidate.parsedData.name)))];
+  const names = [
+    ...new Set(
+      result.candidates
+        .map((candidate) => normalizedMonsterName(candidate.parsedData.name))
+        .filter(Boolean),
+    ),
+  ];
   const duplicates = await prisma.monster.findMany({
     where: { normalizedName: { in: names }, ruleset: job.sourceDocument.sourceBook.ruleset },
     select: { id: true, normalizedName: true },
   });
-  const duplicateByName = new Map(duplicates.map((monster) => [monster.normalizedName, monster.id]));
+  const duplicateByName = new Map(
+    duplicates.map((monster) => [monster.normalizedName, monster.id]),
+  );
 
   await prisma.$transaction(async (transaction) => {
     await transaction.monsterImportCandidate.deleteMany({ where: { importJobId: job.id } });
     for (const candidate of result.candidates) {
-      const duplicateMonsterId = duplicateByName.get(normalizedName(candidate.parsedData.name));
+      const duplicateMonsterId = duplicateByName.get(
+        normalizedMonsterName(candidate.parsedData.name),
+      );
       await transaction.monsterImportCandidate.create({
         data: {
           importJobId: job.id,
@@ -163,7 +178,12 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
           fieldConfidence: candidate.fieldConfidence,
           confidence: candidate.confidence,
           confidenceLevel: candidate.confidenceLevel,
-          status: duplicateMonsterId ? "NEEDS_REVIEW" : candidate.status,
+          status:
+            candidate.status === "FAILED"
+              ? "FAILED"
+              : duplicateMonsterId
+                ? "NEEDS_REVIEW"
+                : candidate.status,
           validationErrors: candidate.validationErrors,
           warnings: candidate.warnings,
           duplicateMonsterId,
@@ -201,6 +221,16 @@ export function queuePdfImportJob(jobId: string): void {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
+  });
+  child.once("error", (error) => {
+    void prisma.importJob.updateMany({
+      where: { id: jobId, status: "QUEUED" },
+      data: {
+        status: "FAILED",
+        completedAt: new Date(),
+        errorMessage: `The local PDF runner could not start: ${error.message}`,
+      },
+    });
   });
   child.unref();
 }

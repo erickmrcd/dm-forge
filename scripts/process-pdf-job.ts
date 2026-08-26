@@ -8,6 +8,10 @@ if (!jobId) throw new Error("Usage: tsx scripts/process-pdf-job.ts <job-id>");
 processPdfImportJob(jobId)
   .catch(async (error) => {
     console.error(error instanceof Error ? error.message : error);
+    const job = await prisma.importJob.findUnique({
+      where: { id: jobId },
+      select: { sourceDocumentId: true },
+    });
     await prisma.importJob.updateMany({
       where: { id: jobId, status: { notIn: ["COMPLETED", "CANCELLED"] } },
       data: {
@@ -16,6 +20,12 @@ processPdfImportJob(jobId)
         errorMessage: error instanceof Error ? error.message : "Unknown PDF import failure.",
       },
     });
+    if (job) {
+      await prisma.sourceDocument.updateMany({
+        where: { id: job.sourceDocumentId, processingStatus: "PROCESSING" },
+        data: { processingStatus: "FAILED" },
+      });
+    }
     process.exitCode = 1;
   })
   .finally(async () => prisma.$disconnect());

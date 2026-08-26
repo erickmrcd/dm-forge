@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { statBlockEntrySchema } from "@/domain/monster";
+import { statBlockEntrySchema } from "../../domain/monster";
 
 export const documentLanguageSchema = z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]);
 export const rulesetSchema = z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]);
@@ -94,7 +94,7 @@ export const workerCandidateSchema = z.object({
   fieldConfidence: z.record(z.string(), z.number().min(0).max(1)),
   confidence: z.number().min(0).max(1),
   confidenceLevel: z.enum(["HIGH", "MEDIUM", "LOW"]),
-  status: z.enum(["PARSED", "NEEDS_REVIEW"]),
+  status: z.enum(["PARSED", "NEEDS_REVIEW", "FAILED"]),
   validationErrors: z.array(issueSchema),
   warnings: z.array(issueSchema),
   signals: z.record(z.string(), z.boolean()),

@@ -11,7 +11,11 @@ Campaign 1 -- * Adventure 1 -- * Chapter 1 -- * Scene
              +-- 0..1 base Monster
 
 Global knowledge: Monster, Condition, Equipment, RuleArticle
-Monster source: SRD_5_1 (read-only) | HOMEBREW (editable)
+Monster source: SRD_5_1 (read-only) | PRIVATE_PDF (reviewed) | HOMEBREW (editable)
+
+SourceBook 1 -- * SourceDocument 1 -- * ImportJob 1 -- * MonsterImportCandidate
+    |                    |
+    +-- * MonsterSource * -- 1 Monster
 ```
 
 ## Campaign structure
@@ -20,11 +24,25 @@ A `Campaign` owns reusable `Npc` records and contains `Adventure` records. An Ad
 
 ## Monsters and provenance
 
-`Monster` remains the single global statblock model introduced in v0.1. `sourceType` identifies imported `SRD_5_1` data or user-owned `HOMEBREW` data, while `sourceReference` records provenance. A stable unique slug addresses compendium entries; homebrew routes keep their database IDs.
+`Monster` remains the single global statblock model introduced in v0.1. `sourceType` identifies imported `SRD_5_1`, reviewed `PRIVATE_PDF`, or user-owned `HOMEBREW` data, while `sourceReference` retains a concise display provenance. A stable unique slug addresses compendium/imported entries; homebrew routes keep their database IDs. `ruleset` prevents 2014 and 2024 duplicate resolution from being mixed, and `normalizedName` supports deterministic duplicate lookup.
 
 Frequently filtered fixed values are columns. `challengeRating` preserves the display label (`1/8`, `1/4`, `1/2`, and so on), while decimal `challengeRatingValue` enables numeric filtering and ordering. Speed modes have optional numeric columns and retain the display-oriented `speed` string for v0.1 compatibility. Ability modifiers are derived from scores.
 
 Variable named entries—traits, actions, bonus actions, reactions, and legendary actions—are JSON arrays shaped as `{ name, description }` and parsed through domain-level Zod types. Saves and skills are JSON maps; immunity and resistance lists use PostgreSQL string arrays.
+
+Lair actions, regional effects, and spellcasting use the same descriptive JSON entry shape. None of these fields is executable combat logic.
+
+## Private document import
+
+- `SourceBook` records title, optional short name/publisher, ruleset, document language, source kind, and notes.
+- `SourceDocument` records sanitized original metadata, generated storage path, unique SHA-256, MIME, size/page count, lifecycle status, and soft-deletion timestamp.
+- `ImportJob` records the durable processing state, page/candidate counters, OCR selection, timings, error, and extractor/parser/OCR versions. Reprocessing creates a new job for the same document.
+- `MonsterImportCandidate` records source page range, extraction method, unmodified source text, editable parsed JSON, field/overall confidence, validation issues, status, duplicate match, and eventual imported Monster.
+- `MonsterSource` joins a Monster to a book and optional document/page range with ruleset and import method.
+
+A job owns its candidates. A candidate must exist before a PDF result can become a Monster. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to the domain model.
+
+Deleting a private PDF does not delete the `SourceDocument` row or imported Monsters. It marks the document deleted and removes the local PDF plus per-job filesystem artifacts; source-page opening is then unavailable. Database candidate audit data remains local. Deleting a Monster cascades its provenance rows, while deleting a document reference sets `MonsterSource.sourceDocumentId` to null only if the database row itself is explicitly removed.
 
 ## Compendium records
 

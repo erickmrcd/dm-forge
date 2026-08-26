@@ -108,6 +108,9 @@ export function MonsterStatBlock({ monster }: { monster: Monster }) {
         <EntrySection title="Bonus Actions" entries={monster.bonusActions} />
         <EntrySection title="Reactions" entries={monster.reactions} />
         <EntrySection title="Legendary Actions" entries={monster.legendaryActions} />
+        <EntrySection title="Lair Actions" entries={monster.lairActions} />
+        <EntrySection title="Regional Effects" entries={monster.regionalEffects} />
+        <EntrySection title="Spellcasting" entries={monster.spellcasting} />
       </div>
     </article>
   );

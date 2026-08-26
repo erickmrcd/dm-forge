@@ -1,16 +1,28 @@
 import Link from "next/link";
-import type { Prisma } from "@/generated/prisma/client";
+import type { Prisma, SourceType } from "@/generated/prisma/client";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
+import { monsterHref } from "@/domain/monster";
 import { prisma } from "@/lib/prisma";
 
 export const metadata = { title: "Compendium Monsters" };
 const PAGE_SIZE = 20;
+const sourceTypes = new Set<SourceType>(["SRD_5_1", "PRIVATE_PDF", "HOMEBREW"]);
 
 function pageHref(params: Record<string, string>, page: number): string {
   const query = new URLSearchParams(params);
   query.set("page", String(page));
   return `/compendium/monsters?${query.toString()}`;
+}
+
+function sourceLabel(monster: {
+  sourceType: SourceType;
+  sources: Array<{ sourceBook: { title: string } }>;
+}) {
+  if (monster.sources[0]) return monster.sources[0].sourceBook.title;
+  if (monster.sourceType === "SRD_5_1") return "SRD 5.1";
+  if (monster.sourceType === "PRIVATE_PDF") return "Private PDF";
+  return "Homebrew";
 }
 
 export default async function CompendiumMonstersPage({
@@ -24,6 +36,10 @@ export default async function CompendiumMonstersPage({
   const cr = stringValue("cr");
   const size = stringValue("size");
   const type = stringValue("type");
+  const book = stringValue("book");
+  const source = sourceTypes.has(stringValue("source") as SourceType)
+    ? (stringValue("source") as SourceType)
+    : "";
   const sort = ["name", "cr", "hp", "ac"].includes(stringValue("sort"))
     ? stringValue("sort")
     : "name";
@@ -32,11 +48,12 @@ export default async function CompendiumMonstersPage({
     Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
 
   const where: Prisma.MonsterWhereInput = {
-    sourceType: "SRD_5_1",
+    ...(source ? { sourceType: source } : {}),
     ...(q ? { name: { contains: q, mode: "insensitive" } } : {}),
     ...(cr ? { challengeRating: cr } : {}),
     ...(size ? { size } : {}),
     ...(type ? { type } : {}),
+    ...(book ? { sources: { some: { sourceBookId: book } } } : {}),
   };
   const orderBy: Prisma.MonsterOrderByWithRelationInput =
     sort === "cr"
@@ -47,57 +64,66 @@ export default async function CompendiumMonstersPage({
           ? { armorClass: "desc" }
           : { name: "asc" };
 
-  const [count, crRows, sizes, types] = await Promise.all([
+  const [count, crRows, sizes, types, books] = await Promise.all([
     prisma.monster.count({ where }),
     prisma.monster.findMany({
-      where: { sourceType: "SRD_5_1" },
       distinct: ["challengeRating"],
       select: { challengeRating: true, challengeRatingValue: true },
       orderBy: { challengeRatingValue: "asc" },
     }),
     prisma.monster.findMany({
-      where: { sourceType: "SRD_5_1" },
       distinct: ["size"],
       select: { size: true },
       orderBy: { size: "asc" },
     }),
     prisma.monster.findMany({
-      where: { sourceType: "SRD_5_1" },
       distinct: ["type"],
       select: { type: true },
       orderBy: { type: "asc" },
+    }),
+    prisma.sourceBook.findMany({
+      where: { monsterSources: { some: {} } },
+      select: { id: true, title: true },
+      orderBy: { title: "asc" },
     }),
   ]);
   const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const page = Math.min(requestedPageNumber, totalPages);
   const monsters = await prisma.monster.findMany({
     where,
+    include: {
+      sources: { include: { sourceBook: true }, orderBy: { createdAt: "asc" }, take: 1 },
+    },
     orderBy: [orderBy, { name: "asc" }],
     skip: (page - 1) * PAGE_SIZE,
     take: PAGE_SIZE,
   });
   const persisted = Object.fromEntries(
-    Object.entries({ q, cr, size, type, sort }).filter(([, value]) => value),
+    Object.entries({ q, cr, size, type, book, source, sort }).filter(([, value]) => value),
   );
 
   return (
     <>
       <PageHeader
-        eyebrow="Compendium · SRD 5.1"
+        eyebrow="Compendium · Monsters"
         title="Monsters"
-        description="Read-only statblocks compatible with the 2014 fifth-edition rules."
+        description="SRD, private PDF, and homebrew statblocks in one searchable library."
         actions={
           <>
             <Link className="button" href="/monsters">
               Homebrew library
             </Link>
-            <Link className="button button-primary" href="/monsters/new">
+            <Link className="button" href="/monsters/new">
               New homebrew
+            </Link>
+            <Link className="button button-primary" href="/compendium/import">
+              Import PDF
             </Link>
           </>
         }
       />
-      <form className="filter-bar" method="get">
+      {stringValue("error") ? <p className="form-error">{stringValue("error")}</p> : null}
+      <form className="filter-bar monster-filter-bar" method="get">
         <input
           className="input"
           name="q"
@@ -123,6 +149,20 @@ export default async function CompendiumMonstersPage({
           <option value="">All types</option>
           {types.map((row) => (
             <option key={row.type}>{row.type}</option>
+          ))}
+        </select>
+        <select className="input" name="source" defaultValue={source}>
+          <option value="">All source types</option>
+          <option value="SRD_5_1">SRD 5.1</option>
+          <option value="PRIVATE_PDF">Private PDF</option>
+          <option value="HOMEBREW">Homebrew</option>
+        </select>
+        <select className="input" name="book" defaultValue={book}>
+          <option value="">All source books</option>
+          {books.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.title}
+            </option>
           ))}
         </select>
         <select className="input" name="sort" defaultValue={sort}>
@@ -155,7 +195,7 @@ export default async function CompendiumMonstersPage({
               {monsters.map((monster) => (
                 <tr key={monster.id}>
                   <td>
-                    <Link href={`/compendium/monsters/${monster.slug}`}>
+                    <Link href={monsterHref(monster)}>
                       <strong>{monster.name}</strong>
                     </Link>
                   </td>
@@ -168,7 +208,7 @@ export default async function CompendiumMonstersPage({
                   <td>{monster.armorClass}</td>
                   <td>{monster.hitPoints}</td>
                   <td>
-                    <span className="badge">SRD 5.1</span>
+                    <span className="badge">{sourceLabel(monster)}</span>
                   </td>
                 </tr>
               ))}
