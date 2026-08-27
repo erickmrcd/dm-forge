@@ -68,6 +68,7 @@ enum ImportJobStatus {
   VALIDATING
   REVIEW_REQUIRED
   COMPLETED
+  INTERRUPTED
   FAILED
   CANCELLED
 }
@@ -318,6 +319,7 @@ model ImportJob {
   ocrLanguage        DocumentLanguage         @default(AUTO)
   totalPages         Int                      @default(0)
   processedPages     Int                      @default(0)
+  currentPage        Int                      @default(0)
   nativePages        Int                      @default(0)
   ocrPages           Int                      @default(0)
   failedPages        Int                      @default(0)
@@ -328,17 +330,27 @@ model ImportJob {
   importedCandidates Int                      @default(0)
   startedAt          DateTime?
   completedAt        DateTime?
+  lastHeartbeatAt    DateTime?
+  interruptedAt      DateTime?
+  cancelledAt        DateTime?
   errorMessage       String?
   extractorVersion   String?
   parserVersion      String?
   ocrEngine          String?
   ocrVersion         String?
+  pageMetadata       Json                     @default("[]")
+  reuseExtraction    Boolean                  @default(false)
+  retryOfJobId       String?
+  retryOfJob         ImportJob?               @relation("ImportJobRetry", fields: [retryOfJobId], references: [id], onDelete: SetNull)
+  retries            ImportJob[]              @relation("ImportJobRetry")
   candidates         MonsterImportCandidate[]
   createdAt          DateTime                 @default(now())
   updatedAt          DateTime                 @updatedAt
 
   @@index([sourceDocumentId])
   @@index([status])
+  @@index([status, lastHeartbeatAt])
+  @@index([retryOfJobId])
 }
 
 model MonsterImportCandidate {
@@ -349,10 +361,12 @@ model MonsterImportCandidate {
   sourcePageEnd      Int
   extractionMethod   ExtractionMethod
   rawText            String
+  sourceFragments    Json             @default("[]")
   parsedData         Json
   fieldConfidence    Json             @default("{}")
   confidence         Decimal          @db.Decimal(5, 4)
   confidenceLevel    ConfidenceLevel
+  continuationConfidence Decimal?      @db.Decimal(5, 4)
   status             CandidateStatus  @default(DETECTED)
   validationErrors   Json             @default("[]")
   warnings           Json             @default("[]")

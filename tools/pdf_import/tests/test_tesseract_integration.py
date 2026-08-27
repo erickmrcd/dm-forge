@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.pdf_import.ocr import OcrUnavailableError, TesseractOcrEngine
+from tools.pdf_import.process import run
+from tools.pdf_import.tests.fixture_factory import hybrid_pdf, scanned_pdf
+
+
+class TesseractIntegrationTests(unittest.TestCase):
+    """Integration fixtures use only original DM Forge test fiction."""
+
+    def setUp(self):
+        engine = TesseractOcrEngine()
+        try:
+            engine.version()
+            languages = set(engine.installed_languages())
+        except OcrUnavailableError:
+            self.skipTest("SKIPPED: Tesseract unavailable")
+        if "eng" not in languages or "osd" not in languages:
+            self.skipTest("SKIPPED: Tesseract unavailable (eng/osd language data missing)")
+
+    def _run_fixture(self, root: Path, name: str, **fixture_options):
+        pdf = root / f"{name}.pdf"
+        output = root / f"{name}-output"
+        scanned_pdf(pdf, **fixture_options)
+        return run(pdf, name, output, "ENGLISH", 45)
+
+    def test_integration_real_tesseract_scanned_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self._run_fixture(Path(directory), "real-scanned")
+            self.assertEqual(result["stats"]["ocrPages"], 1)
+            self.assertEqual(len(result["candidates"]), 1)
+            monster = result["candidates"][0]["parsedData"]
+            self.assertEqual(monster["name"], "ASH CAVERN STALKER")
+            self.assertEqual(monster["armorClass"], 15)
+            self.assertEqual(monster["hitPoints"], 52)
+            self.assertEqual(monster["challengeRating"], "3")
+            metadata = result["pages"][0]["extractionMetadata"]
+            self.assertEqual(metadata["ocrEngine"], "Tesseract")
+            self.assertIn(metadata["psm"], (3, 4, 6, 11))
+
+    def test_integration_real_tesseract_hybrid_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "hybrid.pdf"
+            hybrid_pdf(pdf)
+            result = run(pdf, "real-hybrid", root / "output", "ENGLISH", 45)
+            self.assertEqual(result["stats"]["nativePages"], 1)
+            self.assertEqual(result["stats"]["ocrPages"], 1)
+            self.assertEqual(len(result["candidates"]), 2)
+
+    def test_integration_real_tesseract_deskews_three_degrees(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self._run_fixture(Path(directory), "deskew", angle=3)
+            metadata = result["pages"][0]["extractionMetadata"]
+            self.assertGreater(abs(metadata["detectedDeskewAngle"]), 1)
+            self.assertEqual(result["candidates"][0]["parsedData"]["armorClass"], 15)
+
+    def test_integration_real_tesseract_corrects_rotated_pages(self):
+        for orientation in (90, 180):
+            with self.subTest(orientation=orientation), tempfile.TemporaryDirectory() as directory:
+                result = self._run_fixture(
+                    Path(directory), f"rotated-{orientation}", orientation=orientation
+                )
+                metadata = result["pages"][0]["extractionMetadata"]
+                self.assertIn(metadata["detectedRotation"], (90, 180, 270))
+                self.assertEqual(result["candidates"][0]["parsedData"]["hitPoints"], 52)
+
+
+if __name__ == "__main__":
+    unittest.main()
