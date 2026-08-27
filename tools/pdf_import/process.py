@@ -30,6 +30,8 @@ def _atomic_json(path: Path, value: dict) -> None:
 
 
 def check_environment() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     checks: list[tuple[str, bool, str]] = []
     checks.append(("Python", sys.version_info >= (3, 11), sys.version.split()[0]))
     try:

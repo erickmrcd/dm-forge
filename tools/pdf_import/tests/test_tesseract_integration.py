@@ -38,6 +38,20 @@ class TesseractIntegrationTests(unittest.TestCase):
             self.assertEqual(monster["armorClass"], 15)
             self.assertEqual(monster["hitPoints"], 52)
             self.assertEqual(monster["challengeRating"], "3")
+            self.assertEqual(
+                [
+                    monster[field]
+                    for field in (
+                        "strength",
+                        "dexterity",
+                        "constitution",
+                        "intelligence",
+                        "wisdom",
+                        "charisma",
+                    )
+                ],
+                [16, 14, 15, 6, 12, 7],
+            )
             metadata = result["pages"][0]["extractionMetadata"]
             self.assertEqual(metadata["ocrEngine"], "Tesseract")
             self.assertIn(metadata["psm"], (3, 4, 6, 11))

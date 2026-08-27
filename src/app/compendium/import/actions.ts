@@ -12,6 +12,7 @@ import {
 } from "@/features/pdf-import/candidate-importer";
 import { candidateFromFormData } from "@/features/pdf-import/monster-data";
 import { candidateMonsterSchema } from "@/features/pdf-import/schemas";
+import { createPdfImportRetryJob } from "@/features/pdf-import/job-control";
 import { queuePdfImportJob } from "@/features/pdf-import/runner";
 import {
   pdfSha256,
@@ -126,22 +127,85 @@ export async function createPdfImportAction(
   redirect(`/compendium/import/jobs/${jobId}`);
 }
 
-export async function reprocessDocumentAction(documentId: string): Promise<void> {
+export async function reprocessDocumentAction(
+  documentId: string,
+  formData?: FormData,
+): Promise<void> {
   const document = await prisma.sourceDocument.findUnique({
     where: { id: documentId },
     include: { sourceBook: true, jobs: { orderBy: { createdAt: "desc" }, take: 1 } },
   });
   if (!document || document.deletedAt)
     redirect("/compendium/import?error=The+source+document+is+unavailable.");
+  const previousJob = document.jobs[0];
+  const reuseExtraction = formData?.get("mode") === "REUSE_EXTRACTION";
   const job = await prisma.importJob.create({
     data: {
       sourceDocumentId: document.id,
-      ocrLanguage: document.jobs[0]?.ocrLanguage ?? document.sourceBook?.language ?? "AUTO",
+      ocrLanguage: previousJob?.ocrLanguage ?? document.sourceBook?.language ?? "AUTO",
+      retryOfJobId: previousJob?.id,
+      reuseExtraction,
     },
   });
   queuePdfImportJob(job.id);
   revalidatePath("/compendium/import");
   redirect(`/compendium/import/jobs/${job.id}`);
+}
+
+export async function retryImportJobAction(jobId: string): Promise<void> {
+  let retry;
+  try {
+    retry = await createPdfImportRetryJob(jobId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The job cannot be retried.";
+    redirect(`/compendium/import/jobs/${jobId}?error=${encodeURIComponent(message)}`);
+  }
+  queuePdfImportJob(retry.id);
+  revalidatePath("/compendium/import");
+  redirect(`/compendium/import/jobs/${retry.id}`);
+}
+
+export async function cancelImportJobAction(jobId: string): Promise<void> {
+  const job = await prisma.importJob.findUnique({
+    where: { id: jobId },
+    select: { status: true, sourceDocumentId: true },
+  });
+  if (!job) redirect("/compendium/import");
+  const cancellable = [
+    "QUEUED",
+    "ANALYZING",
+    "EXTRACTING",
+    "OCR",
+    "DETECTING",
+    "PARSING",
+    "VALIDATING",
+  ] as const;
+  if (!cancellable.includes(job.status as (typeof cancellable)[number])) {
+    redirect(`/compendium/import/jobs/${jobId}?error=This+job+can+no+longer+be+cancelled.`);
+  }
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.importJob.update({
+      where: { id: jobId },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: now,
+        completedAt: now,
+        errorMessage: null,
+      },
+    }),
+    ...(job.status === "QUEUED"
+      ? [
+          prisma.sourceDocument.update({
+            where: { id: job.sourceDocumentId },
+            data: { processingStatus: "STORED" },
+          }),
+        ]
+      : []),
+  ]);
+  revalidatePath(`/compendium/import/jobs/${jobId}`);
+  revalidatePath("/compendium/import");
+  redirect(`/compendium/import/jobs/${jobId}`);
 }
 
 export async function deleteSourceDocumentAction(documentId: string): Promise<void> {

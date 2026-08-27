@@ -118,7 +118,10 @@ class MonsterStatBlockParser:
         result: dict[str, int | None] = {key: None for key in aliases}
         for field, labels in aliases.items():
             label_pattern = "|".join(labels)
-            match = re.search(rf"\b(?:{label_pattern})\b\s*(\d{{1,2}})\b", text, re.IGNORECASE)
+            # Tesseract can collapse the visual gap in compact ability rows (for
+            # example ``CHA7``). The score still has a trailing numeric boundary,
+            # so accepting zero whitespace here does not guess or alter a value.
+            match = re.search(rf"\b(?:{label_pattern})\s*(\d{{1,2}})\b", text, re.IGNORECASE)
             if match:
                 result[field] = int(match.group(1))
 

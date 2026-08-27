@@ -89,7 +89,7 @@ class MonsterBlockContinuationDetector:
                 )
             ),
             "spatialContinuity": self._spatially_compatible(previous, region),
-            "normalRegion": region.get("role") in ("MAIN", "SECONDARY"),
+            "normalRegion": region.get("role") in ("MAIN", "SECONDARY", "BOXED"),
             "noNewHeader": not self._new_statblock(lines),
             "semanticContinuation": bool(ACTION_TEXT.search(text)),
         }

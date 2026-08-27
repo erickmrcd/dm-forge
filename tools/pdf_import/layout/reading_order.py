@@ -138,9 +138,19 @@ def identify_regions(lines: list[dict], page_width: float, page_height: float) -
         width = max(line["x"] + line["width"] for line in column) - min(
             line["x"] for line in column
         )
-        role = "SIDEBAR" if width < page_width * 0.31 and len(columns) > 1 else (
-            "MAIN" if index == 0 else "SECONDARY"
-        )
+        left_margin = min(line["x"] for line in column)
+        right_margin = page_width - max(line["x"] + line["width"] for line in column)
+        if (
+            len(columns) == 1
+            and width < page_width * 0.70
+            and left_margin > page_width * 0.08
+            and right_margin > page_width * 0.08
+        ):
+            role = "BOXED"
+        elif width < page_width * 0.31 and len(columns) > 1:
+            role = "SIDEBAR"
+        else:
+            role = "MAIN" if index == 0 else "SECONDARY"
         regions.append(_region(column, index, role, ambiguous=ambiguous))
     if footer:
         regions.append(_region(footer, -1, "FOOTER", "LOW"))

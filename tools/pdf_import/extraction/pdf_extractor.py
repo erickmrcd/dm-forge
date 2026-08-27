@@ -113,11 +113,10 @@ def extract_document(
                     items = []
                     error_message = f"OCR failed on page {page_number}: {error}"
                 finally:
-                    if debug_directory is None:
-                        image_path.unlink(missing_ok=True)
-                        image_path.with_name(f"{image_path.stem}-preprocessed.png").unlink(
-                            missing_ok=True
-                        )
+                    image_path.unlink(missing_ok=True)
+                    image_path.with_name(f"{image_path.stem}-preprocessed.png").unlink(
+                        missing_ok=True
+                    )
 
             layout = DocumentPageLayout(
                 page_number=page_number,

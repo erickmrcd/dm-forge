@@ -36,8 +36,8 @@ Lair actions, regional effects, and spellcasting use the same descriptive JSON e
 
 - `SourceBook` records title, optional short name/publisher, ruleset, document language, source kind, and notes.
 - `SourceDocument` records sanitized original metadata, generated storage path, unique SHA-256, MIME, size/page count, lifecycle status, and soft-deletion timestamp.
-- `ImportJob` records the durable processing state, page/candidate counters, OCR selection, timings, error, and extractor/parser/OCR versions. Reprocessing creates a new job for the same document.
-- `MonsterImportCandidate` records source page range, extraction method, unmodified source text, editable parsed JSON, field/overall confidence, validation issues, status, duplicate match, and eventual imported Monster.
+- `ImportJob` records the durable processing state, heartbeat, current page, page/candidate counters, OCR metadata, timings, interruption/cancellation, retry linkage, error, and extractor/parser/OCR versions. Retry and reprocessing create a traceable new job for the same document; extraction may be reused explicitly.
+- `MonsterImportCandidate` records source page range, ordered geometric source fragments, extraction method, continuation confidence, unmodified source text, editable parsed JSON, field/overall confidence, validation issues, status, duplicate match, and eventual imported Monster.
 - `MonsterSource` joins a Monster to a book and optional document/page range with ruleset and import method.
 
 A job owns its candidates. A candidate must exist before a PDF result can become a Monster. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to the domain model.

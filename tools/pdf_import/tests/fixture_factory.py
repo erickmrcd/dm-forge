@@ -9,7 +9,12 @@ Medium monstrosity, neutral evil
 Armor Class 15
 Hit Points 52 (8d8 + 16)
 Speed 30 ft., climb 20 ft.
-STR 16 DEX 14 CON 15 INT 6 WIS 12 CHA 7
+STR 16
+DEX 14
+CON 15
+INT 6
+WIS 12
+CHA 7
 Saving Throws Dex +4, Con +4
 Skills Stealth +4, Perception +3
 Damage Resistances fire
@@ -89,3 +94,19 @@ def hybrid_pdf(path: Path) -> None:
     page.insert_image(page.rect, stream=buffer.getvalue())
     document.save(path)
     document.close()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate fictional PDF-import integration fixtures.")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--mode", choices=("scanned", "hybrid"), default="scanned")
+    parser.add_argument("--angle", type=float, default=0)
+    parser.add_argument("--orientation", type=int, choices=(0, 90, 180, 270), default=0)
+    arguments = parser.parse_args()
+    arguments.output.parent.mkdir(parents=True, exist_ok=True)
+    if arguments.mode == "hybrid":
+        hybrid_pdf(arguments.output)
+    else:
+        scanned_pdf(arguments.output, angle=arguments.angle, orientation=arguments.orientation)

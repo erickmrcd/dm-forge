@@ -1,48 +1,22 @@
-import "server-only";
-
 import { spawn } from "node:child_process";
 import { createWriteStream, readFileSync } from "node:fs";
 import { access, mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ImportJobStatus, Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { ImportJobStatus, Prisma } from "../../generated/prisma/client";
+import { prisma } from "../../lib/prisma";
+import { reconcileStalePdfImportJobs } from "./job-control";
+import { ACTIVE_IMPORT_STATUSES, pdfImportMaxConcurrency } from "./job-policy";
 import { normalizedMonsterName } from "./monster-data";
 import { workerResultSchema } from "./schemas";
-import {
-  ensurePrivateStorage,
-  jobStorageDirectory,
-  resolvePrivatePath,
-} from "./storage";
-
-export const ACTIVE_IMPORT_STATUSES: ImportJobStatus[] = [
-  "ANALYZING",
-  "EXTRACTING",
-  "OCR",
-  "DETECTING",
-  "PARSING",
-  "VALIDATING",
-];
+import { ensurePrivateStorage, jobStorageDirectory, resolvePrivatePath } from "./storage";
 
 const ACTIVE_STAGES = new Set<ImportJobStatus>(ACTIVE_IMPORT_STATUSES);
-const TERMINAL_STATUSES: ImportJobStatus[] = [
-  "FAILED",
-  "INTERRUPTED",
-  "CANCELLED",
-  "COMPLETED",
-];
+const TERMINAL_STATUSES: ImportJobStatus[] = ["FAILED", "INTERRUPTED", "CANCELLED", "COMPLETED"];
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 function positiveInteger(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-export function pdfImportMaxConcurrency(): number {
-  return positiveInteger(process.env.PDF_IMPORT_MAX_CONCURRENCY, 1);
-}
-
-export function pdfImportStaleMinutes(): number {
-  return positiveInteger(process.env.PDF_IMPORT_STALE_MINUTES, 5);
 }
 
 async function synchronizeProgress(jobId: string, progressPath: string): Promise<void> {
@@ -81,39 +55,6 @@ function workerError(errorPath: string, fallback: string): string {
   } catch {
     return fallback;
   }
-}
-
-export async function reconcileStalePdfImportJobs(now = new Date()): Promise<number> {
-  const staleBefore = new Date(now.getTime() - pdfImportStaleMinutes() * 60_000);
-  const stale = await prisma.importJob.findMany({
-    where: {
-      status: { in: ACTIVE_IMPORT_STATUSES },
-      OR: [
-        { lastHeartbeatAt: { lt: staleBefore } },
-        { lastHeartbeatAt: null, updatedAt: { lt: staleBefore } },
-      ],
-    },
-    select: { id: true, sourceDocumentId: true },
-  });
-  if (!stale.length) return 0;
-  const jobIds = stale.map((job) => job.id);
-  const documentIds = [...new Set(stale.map((job) => job.sourceDocumentId))];
-  await prisma.$transaction([
-    prisma.importJob.updateMany({
-      where: { id: { in: jobIds }, status: { in: ACTIVE_IMPORT_STATUSES } },
-      data: {
-        status: "INTERRUPTED",
-        interruptedAt: now,
-        completedAt: now,
-        errorMessage: "The local PDF worker stopped sending heartbeats. Retry this job to continue.",
-      },
-    }),
-    prisma.sourceDocument.updateMany({
-      where: { id: { in: documentIds }, processingStatus: "PROCESSING" },
-      data: { processingStatus: "FAILED" },
-    }),
-  ]);
-  return stale.length;
 }
 
 export async function processPdfImportJob(jobId: string): Promise<void> {

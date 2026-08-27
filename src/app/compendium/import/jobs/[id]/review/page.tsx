@@ -173,7 +173,12 @@ export default async function MonsterReviewPage({
               key={candidate.id}
             >
               <strong>{index + 1}</strong>
-              <span>p. {candidate.sourcePageStart}</span>
+              <span>
+                p. {candidate.sourcePageStart}
+                {candidate.sourcePageEnd > candidate.sourcePageStart
+                  ? `–${candidate.sourcePageEnd}`
+                  : ""}
+              </span>
               <span>{candidate.status.toLowerCase().replaceAll("_", " ")}</span>
             </Link>
           ))}
@@ -190,8 +195,16 @@ export default async function MonsterReviewPage({
         <div className="review-layout">
           <section className="review-source card">
             <div className="section-heading">
-              <h2 className="section-title">Source page</h2>
-              <span className="badge">Page {selected.sourcePageStart}</span>
+              <h2 className="section-title">
+                {selected.sourcePageEnd > selected.sourcePageStart ? "Source pages" : "Source page"}
+              </h2>
+              <span className="badge">
+                {selected.sourcePageEnd > selected.sourcePageStart ? "Pages" : "Page"}{" "}
+                {selected.sourcePageStart}
+                {selected.sourcePageEnd > selected.sourcePageStart
+                  ? `–${selected.sourcePageEnd}`
+                  : ""}
+              </span>
             </div>
             {job.sourceDocument.deletedAt ? (
               <p className="empty">
@@ -226,6 +239,9 @@ export default async function MonsterReviewPage({
                   Confidence {Math.round(Number(selected.confidence) * 100)}% ·{" "}
                   {selected.confidenceLevel.toLowerCase()} ·{" "}
                   {selected.extractionMethod.toLowerCase()}
+                  {selected.continuationConfidence !== null
+                    ? ` · continuation ${Math.round(Number(selected.continuationConfidence) * 100)}%`
+                    : ""}
                 </p>
               </div>
               <span className="badge">

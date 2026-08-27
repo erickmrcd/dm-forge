@@ -255,6 +255,29 @@ class LayoutDetectionParsingTests(unittest.TestCase):
         candidates = MonsterBlockDetector().detect([page])
         self.assertEqual({item["rawText"].splitlines()[0] for item in candidates}, {"ASH CAVERN STALKER", "GLASS MARSH HERON"})
 
+    def test_repeated_headers_are_preserved_with_low_relevance(self):
+        pages = []
+        for page_number in range(1, 4):
+            header = DocumentTextItem(
+                text=f"Ember Bestiary {page_number}",
+                x=40,
+                y=10,
+                width=150,
+                height=12,
+                block=99,
+                line=0,
+            )
+            body = text_items(ASH_CAVERN_STALKER, block=page_number)
+            for item in body:
+                item.y += 80
+            pages.append(DocumentPageLayout(page_number, 612, 792, "NATIVE", [header, *body]))
+        normalize_document_layout(pages)
+        repeated = pages[0].regions[0]
+        self.assertEqual(repeated["role"], "HEADER")
+        self.assertEqual(repeated["relevance"], "LOW")
+        self.assertIn("Ember Bestiary", repeated["text"])
+        self.assertEqual(len(MonsterBlockDetector().detect(pages)), 3)
+
     def test_two_statblocks_in_one_region_are_detected(self):
         combined = ASH_CAVERN_STALKER + "\n" + GLASS_MARSH_HERON
         page = DocumentPageLayout(1, 612, 1100, "NATIVE", text_items(combined))

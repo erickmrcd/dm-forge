@@ -1,11 +1,23 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "../src/generated/prisma/client";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { importMonsterCandidate } from "../src/features/pdf-import/candidate-importer";
+import {
+  createPdfImportRetryJob,
+  reconcileStalePdfImportJobs,
+} from "../src/features/pdf-import/job-control";
 import { normalizedMonsterName } from "../src/features/pdf-import/monster-data";
-import type { CandidateMonsterData } from "../src/features/pdf-import/schemas";
+import { processPdfImportJob } from "../src/features/pdf-import/runner";
+import {
+  candidateMonsterSchema,
+  type CandidateMonsterData,
+} from "../src/features/pdf-import/schemas";
 
 const connectionString =
   process.env.DATABASE_URL ?? "postgresql://dmforge:dmforge@localhost:5432/dmforge?schema=public";
@@ -13,6 +25,9 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const importedName = `Ash Cavern Stalker ${suffix}`;
 const duplicateName = `Glass Bog Drake ${suffix}`;
+const tesseractAvailable =
+  spawnSync("tesseract", ["--version"], { windowsHide: true }).status === 0;
+if (!tesseractAvailable) console.warn("SKIPPED: Tesseract unavailable");
 
 function monsterData(name: string): CandidateMonsterData {
   return {
@@ -68,6 +83,10 @@ let importJobId = "";
 let candidateId = "";
 let importedMonsterId = "";
 let duplicateMonsterId = "";
+let realOcrMonsterId = "";
+let realOcrDocumentId = "";
+let realOcrJobId = "";
+let realOcrStoredPath = "";
 
 describe.sequential("private PDF candidate persistence and import", () => {
   beforeAll(async () => {
@@ -124,11 +143,21 @@ describe.sequential("private PDF candidate persistence and import", () => {
 
   afterAll(async () => {
     await prisma.monster.deleteMany({
-      where: { id: { in: [importedMonsterId, duplicateMonsterId].filter(Boolean) } },
+      where: {
+        id: { in: [importedMonsterId, duplicateMonsterId, realOcrMonsterId].filter(Boolean) },
+      },
     });
     if (sourceDocumentId)
       await prisma.sourceDocument.deleteMany({ where: { id: sourceDocumentId } });
+    if (realOcrDocumentId)
+      await prisma.sourceDocument.deleteMany({ where: { id: realOcrDocumentId } });
     if (sourceBookId) await prisma.sourceBook.deleteMany({ where: { id: sourceBookId } });
+    if (realOcrStoredPath) await rm(realOcrStoredPath, { force: true });
+    if (realOcrJobId)
+      await rm(path.resolve("storage/private/imports", realOcrJobId), {
+        recursive: true,
+        force: true,
+      });
     await prisma.$disconnect();
   });
 
@@ -216,4 +245,103 @@ describe.sequential("private PDF candidate persistence and import", () => {
     expect(unchanged.hitPoints).toBe(99);
     expect(unchanged.sources).toHaveLength(1);
   });
+
+  it("interrupts stale active work and creates a traceable retry", async () => {
+    const now = new Date();
+    const stale = await prisma.importJob.create({
+      data: {
+        sourceDocumentId,
+        status: "OCR",
+        startedAt: new Date(now.getTime() - 20 * 60_000),
+        lastHeartbeatAt: new Date(now.getTime() - 20 * 60_000),
+      },
+    });
+    expect(await reconcileStalePdfImportJobs(now)).toBe(1);
+    expect(await prisma.importJob.findUniqueOrThrow({ where: { id: stale.id } })).toMatchObject({
+      status: "INTERRUPTED",
+      interruptedAt: expect.any(Date),
+    });
+
+    const retry = await createPdfImportRetryJob(stale.id);
+    expect(retry).toMatchObject({
+      sourceDocumentId,
+      status: "QUEUED",
+      retryOfJobId: stale.id,
+      reuseExtraction: false,
+    });
+  });
+
+  (tesseractAvailable ? it : it.skip)(
+    "[integration] runs a scanned PDF through real Tesseract, candidate persistence, and Monster import",
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), "dm-forge-real-ocr-"));
+      try {
+        const pdf = path.join(root, "fictional-scan.pdf");
+        execFileSync(
+          "python",
+          ["tools/pdf_import/tests/fixture_factory.py", pdf, "--mode", "scanned"],
+          { cwd: process.cwd(), windowsHide: true },
+        );
+        const storedFilename = `vitest-real-ocr-${suffix}.pdf`;
+        const storagePath = `documents/${storedFilename}`;
+        realOcrStoredPath = path.resolve("storage/private", storagePath);
+        await mkdir(path.dirname(realOcrStoredPath), { recursive: true });
+        await copyFile(pdf, realOcrStoredPath);
+        const document = await prisma.sourceDocument.create({
+          data: {
+            sourceBookId,
+            title: `Real OCR Fixture ${suffix}`,
+            originalFilename: "fictional-scan.pdf",
+            storedFilename,
+            storagePath,
+            sha256: `real-ocr-${suffix}`,
+            mimeType: "application/pdf",
+          },
+        });
+        realOcrDocumentId = document.id;
+        const job = await prisma.importJob.create({
+          data: { sourceDocumentId: document.id, ocrLanguage: "ENGLISH" },
+        });
+        realOcrJobId = job.id;
+
+        await processPdfImportJob(job.id);
+        const completed = await prisma.importJob.findUniqueOrThrow({
+          where: { id: job.id },
+          include: { candidates: true },
+        });
+        expect(completed).toMatchObject({
+          status: "REVIEW_REQUIRED",
+          nativePages: 0,
+          ocrPages: 1,
+          detectedCandidates: 1,
+          currentPage: 1,
+          ocrEngine: "Tesseract",
+        });
+        expect(completed.lastHeartbeatAt).toBeInstanceOf(Date);
+        expect(completed.candidates).toHaveLength(1);
+        const candidate = completed.candidates[0]!;
+        const extracted = candidateMonsterSchema.parse(candidate.parsedData);
+        expect(extracted).toMatchObject({
+          name: "ASH CAVERN STALKER",
+          armorClass: 15,
+          hitPoints: 52,
+          challengeRating: "3",
+          strength: 16,
+          dexterity: 14,
+          constitution: 15,
+          intelligence: 6,
+          wisdom: 12,
+          charisma: 7,
+        });
+        const imported = await importMonsterCandidate(prisma, candidate.id, extracted);
+        realOcrMonsterId = imported.monsterId!;
+        expect(
+          await prisma.monster.findUniqueOrThrow({ where: { id: realOcrMonsterId } }),
+        ).toMatchObject({ name: "ASH CAVERN STALKER", sourceType: "PRIVATE_PDF" });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    90_000,
+  );
 });
