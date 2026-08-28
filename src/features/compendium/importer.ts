@@ -10,6 +10,7 @@ import {
   type SrdMonsterInput,
 } from "./schemas";
 import { normalizedMonsterName } from "../pdf-import/monster-data";
+import { resolveAppPaths } from "../../lib/app-paths";
 
 export type SrdImportSummary = {
   monsters: number;
@@ -62,9 +63,7 @@ async function readCollection<T>(
   return parsed;
 }
 
-export async function readSrdDataset(
-  directory = path.resolve(process.cwd(), "data", "srd-5.1"),
-): Promise<SrdDataset> {
+export async function readSrdDataset(directory = resolveAppPaths().srdData): Promise<SrdDataset> {
   const [monsters, conditions, equipment, rules] = await Promise.all([
     readCollection(directory, "monsters.json", srdMonsterSchema),
     readCollection(directory, "conditions.json", srdConditionSchema),

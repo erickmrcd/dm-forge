@@ -60,12 +60,25 @@ a {
 }
 
 .sidebar {
+  display: flex;
+  flex-direction: column;
   position: sticky;
   top: 0;
   height: 100vh;
   border-right: 1px solid var(--line-soft);
   background: rgba(12, 16, 18, 0.96);
   padding: 1.4rem 1rem;
+}
+
+.sidebar nav {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.sidebar-version {
+  margin: 1rem 0.7rem 0;
+  color: #66726b;
+  font-size: 0.72rem;
 }
 
 .brand {

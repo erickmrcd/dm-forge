@@ -85,6 +85,10 @@ out
 .nuxt
 dist
 .output
+.runtime-cache/
+/launcher/bin/
+/launcher/obj/
+/packaging/prisma-cli/node_modules/
 
 # Gatsby files
 .cache/

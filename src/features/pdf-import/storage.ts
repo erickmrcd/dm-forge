@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PrivateStorageError, resolvePathInsideRoot } from "./private-path";
+import { resolveAppPaths } from "../../lib/app-paths";
 
 export { PrivateStorageError } from "./private-path";
 
 export function privateStorageRoot(): string {
-  const configured = process.env.PRIVATE_STORAGE_PATH?.trim() || "storage/private";
-  return path.resolve(/* turbopackIgnore: true */ process.cwd(), configured);
+  return resolveAppPaths().privateStorage;
 }
 
 export function resolvePrivatePath(relativePath: string): string {

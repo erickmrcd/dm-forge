@@ -44,7 +44,7 @@ Install Python packages with:
 python -m pip install -r tools/pdf_import/requirements.txt
 ```
 
-Tesseract remains an operating-system dependency. Verify the executable and data directly:
+In development, Tesseract remains an operating-system dependency. Verify the executable and data directly:
 
 ```bash
 tesseract --version
@@ -53,6 +53,8 @@ pnpm pdf:check
 ```
 
 `pnpm pdf:check` checks Python, PyMuPDF, Pillow, OpenCV, the Tesseract executable and version, all three required language packs, and write access under `PRIVATE_STORAGE_PATH`. Missing components produce an actionable message and a non-zero exit code.
+
+In packaged mode, `DMFORGE_PACKAGED=1` selects `runtime/pdf-worker/dmforge-pdf-worker.exe` explicitly. The launcher also sets `DMFORGE_TESSERACT_EXE` and `TESSDATA_PREFIX` to the private `runtime/tesseract` tree, so neither Python nor Tesseract is resolved from the target machine's `PATH`. `pnpm runtime:check` validates those packaged components; `pnpm dist:smoke` processes both a fictional native PDF and a fictional scanned PDF with the executable and bundled OCR.
 
 OCR language selections map as follows:
 

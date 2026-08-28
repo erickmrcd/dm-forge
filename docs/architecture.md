@@ -1,6 +1,6 @@
 # Architecture
 
-DM Forge is a modular monolith built with the Next.js App Router and one PostgreSQL database. Version 0.2 extends the existing boundaries rather than introducing a service layer or a second monster model.
+DM Forge is a modular monolith built with the Next.js App Router and one PostgreSQL database. Version 0.3.0 preserves those application boundaries and adds a Windows x64 deployment shell around the production build.
 
 ## Layers
 
@@ -13,6 +13,8 @@ DM Forge is a modular monolith built with the Next.js App Router and one Postgre
 - `data/srd-5.1` is the versioned, normalized input to the compendium import; it is not a runtime API dependency.
 - `src/features/pdf-import` owns private storage, worker orchestration, the JSON contract, candidate validation, and explicit import behavior.
 - `tools/pdf_import` is a small local Python worker. It is part of the modular monolith deployment, not a network service.
+- `launcher` is the native owner of the packaged runtime. It manages local ports, PostgreSQL, migrations, health, browser launch, monitoring, and shutdown.
+- `src/lib/app-paths.ts` is the centralized development/packaged path boundary.
 
 ## Request and mutation flow
 
@@ -21,6 +23,24 @@ Server Components read through the generated Prisma client. Mutating forms call 
 SRD records are exposed through read-only compendium routes. Homebrew monster actions set `sourceType = HOMEBREW`; update and delete actions reject `SRD_5_1` records. The UI derives editability from that source type rather than storing another boolean.
 
 There is no separate REST API. The application does not need one for a single Next.js client.
+
+## Standalone runtime boundary
+
+The Windows distribution remains a local web application rather than an Electron rewrite:
+
+```text
+DMForge.exe (.NET 8 self-contained launcher)
+  -> private PostgreSQL on 127.0.0.1
+  -> Prisma migrate deploy
+  -> idempotent SRD bootstrap
+  -> bundled Node.js + Next.js standalone on 127.0.0.1
+  -> /api/health
+  -> default browser
+```
+
+The program folder contains immutable application and runtime files. Mutable database, private documents, extraction artifacts, configuration, logs, and future backups live under `%LOCALAPPDATA%\DMForge` by default. `DMFORGE_PACKAGED=1` is the explicit mode switch; packaged worker and OCR resolution never depends on `PATH`. Development keeps Docker PostgreSQL, the Python source worker, system Tesseract, and repository-local private storage.
+
+The launcher is the process owner. A local named mutex prevents duplicate launchers, the saved application and database ports are reused while available, and both services bind only to loopback. A token-protected local shutdown route lets the launcher disconnect Prisma and stop Next before `pg_ctl stop -m fast`. Health checks cover the application, database, writable private storage, PDF worker, OCR executable, and required OCR languages. See [distribution.md](distribution.md) for the full lifecycle and artifact contract.
 
 Private PDF upload uses a Server Action, but analysis does not run inside that request. The action stores the validated file, creates `SourceBook`, `SourceDocument`, and `ImportJob` rows transactionally, wakes a concurrency-limited local queue runner, and redirects to a polling progress page. The only route handler in this feature resolves a `SourceDocument.id` to a contained private-storage path and streams the PDF inline for local review.
 

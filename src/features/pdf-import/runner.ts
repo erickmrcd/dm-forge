@@ -3,12 +3,14 @@ import { createWriteStream, readFileSync } from "node:fs";
 import { access, mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ImportJob, ImportJobStatus, Prisma } from "../../generated/prisma/client";
+import { ensureAppDirectories, isPackagedRuntime, resolveAppPaths } from "../../lib/app-paths";
 import { prisma } from "../../lib/prisma";
 import { reconcileStalePdfImportJobs } from "./job-control";
 import { ACTIVE_IMPORT_STATUSES, pdfImportMaxConcurrency } from "./job-policy";
 import { normalizedMonsterName } from "./monster-data";
 import { workerResultSchema, type WorkerResult } from "./schemas";
 import { ensurePrivateStorage, jobStorageDirectory, resolvePrivatePath } from "./storage";
+import { resolvePdfWorkerInvocation } from "./worker-runtime";
 
 const ACTIVE_STAGES = new Set<ImportJobStatus>(ACTIVE_IMPORT_STATUSES);
 const TERMINAL_STATUSES: ImportJobStatus[] = ["FAILED", "INTERRUPTED", "CANCELLED", "COMPLETED"];
@@ -102,6 +104,8 @@ function workerError(errorPath: string, fallback: string): string {
 }
 
 export async function processPdfImportJob(jobId: string): Promise<void> {
+  const appPaths = resolveAppPaths();
+  await ensureAppDirectories(appPaths);
   const job = await prisma.importJob.findUnique({
     where: { id: jobId },
     include: { sourceDocument: { include: { sourceBook: true } } },
@@ -117,7 +121,7 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
   const resultPath = path.join(outputDirectory, "result.json");
   const errorPath = path.join(outputDirectory, "error.json");
   const cancelPath = path.join(outputDirectory, "cancel.requested");
-  const logPath = path.join(outputDirectory, "worker.log");
+  const logPath = path.join(appPaths.logs, "pdf-worker.log");
   const log = createWriteStream(logPath, { flags: "a" });
   const startedAt = new Date();
 
@@ -140,10 +144,10 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     }),
   ]);
 
-  const python = process.env.PDF_WORKER_PYTHON?.trim() || "python";
+  const invocation = await resolvePdfWorkerInvocation();
   const timeoutSeconds = Math.max(5, Number(process.env.PDF_PAGE_TIMEOUT_SECONDS ?? 60));
   const workerArguments = [
-    path.resolve(process.cwd(), "tools/pdf_import/process.py"),
+    ...invocation.prefixArguments,
     "--document",
     documentPath,
     "--job",
@@ -165,9 +169,9 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     await access(reusableResult);
     workerArguments.push("--reuse-result", reusableResult);
   }
-  const worker = spawn(/* turbopackIgnore: true */ python, workerArguments, {
-    cwd: process.cwd(),
-    env: process.env,
+  const worker = spawn(/* turbopackIgnore: true */ invocation.command, workerArguments, {
+    cwd: invocation.cwd,
+    env: invocation.env,
     stdio: ["ignore", log, log],
     windowsHide: true,
   });
@@ -632,16 +636,8 @@ export async function runPdfImportQueue(preferredJobId?: string): Promise<void> 
 
 export function queuePdfImportJob(jobId: string): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(jobId)) throw new Error("Invalid import job identifier.");
-  const script = path.resolve(process.cwd(), "scripts/process-pdf-job.ts");
-  const child = spawn(process.execPath, ["--import", "tsx", script, jobId], {
-    cwd: process.cwd(),
-    env: process.env,
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-  });
-  child.once("error", (error) => {
-    void prisma.importJob.updateMany({
+  const recordFailure = (error: Error) =>
+    prisma.importJob.updateMany({
       where: { id: jobId, status: "QUEUED" },
       data: {
         status: "FAILED",
@@ -649,6 +645,25 @@ export function queuePdfImportJob(jobId: string): void {
         errorMessage: `The local PDF queue runner could not start: ${error.message}`,
       },
     });
+
+  if (isPackagedRuntime()) {
+    void runPdfImportQueue(jobId).catch((error: unknown) =>
+      recordFailure(error instanceof Error ? error : new Error("Unknown queue runner failure.")),
+    );
+    return;
+  }
+
+  const appPaths = resolveAppPaths();
+  const script = path.join(appPaths.appRoot, "scripts", "process-pdf-job.ts");
+  const child = spawn(process.execPath, ["--import", "tsx", script, jobId], {
+    cwd: appPaths.appRoot,
+    env: process.env,
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.once("error", (error) => {
+    void recordFailure(error);
   });
   child.unref();
 }
