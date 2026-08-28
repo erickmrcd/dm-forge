@@ -8,6 +8,8 @@ Version 0.2.1 adds private, local monster PDF import. User-provided native, scan
 
 Version 0.2.1.1 hardens that importer with verified local Tesseract OCR, conservative image preprocessing, orientation and deskew correction, adaptive PSM fallback, multipage statblock reconstruction, fragment-level provenance, and recoverable database-backed jobs.
 
+Version 0.2.2 reuses the same private document pipeline for D&D 5e spells and magic items. Imports are explicitly typed as Monsters, Spells, or Magic Items; all three use the same local extraction, OCR, layout, job, review, duplicate-resolution, and provenance infrastructure.
+
 ## Stack
 
 - Node.js 24 LTS recommended (22.12+ supported)
@@ -79,7 +81,7 @@ tests/              Unit and PostgreSQL integration tests
 docs/               Architecture and domain documentation
 ```
 
-See [architecture](docs/architecture.md), [domain model](docs/domain-model.md), [SRD compendium](docs/srd-compendium.md), and [private PDF import](docs/pdf-import.md) for design details.
+See [architecture](docs/architecture.md), [domain model](docs/domain-model.md), [SRD compendium](docs/srd-compendium.md), [private PDF import](docs/pdf-import.md), [spell compendium](docs/spell-compendium.md), and [magic-item compendium](docs/magic-item-compendium.md) for design details.
 
 The `pnpm.overrides` entry pins `deepmerge-ts` to its patched 8.x line because Prisma CLI 7.10 otherwise resolves a version affected by GHSA-ggr8-5vv4-36mx.
 
@@ -89,4 +91,4 @@ Some compendium data is adapted from the System Reference Document 5.1 and used 
 
 ## Current limits
 
-There is no authentication, multiplayer collaboration, VTT, combat tracker, automated rules engine, encounter difficulty calculator, party builder, Run Mode, Adventure Graph, bundled proprietary rulebook content, cloud document storage, scraping, or AI. PDF extraction remains intentionally limited to D&D 5e monster statblocks. Extremely ornamented layouts, low-resolution scans, and non-standard blocks can still require manual review even with preprocessing and multipage reconstruction. The bundled data is a verified SRD 5.1 subset rather than the whole document. Equipment and Rules are intentionally focused references. NPC statblock bases do not yet support overrides or duplication. Encounter XP remains an unadjusted sum of available per-monster XP.
+There is no authentication, multiplayer collaboration, VTT, combat tracker, automated rules engine, encounter difficulty calculator, party builder, Run Mode, Adventure Graph, bundled proprietary rulebook content, cloud document storage, scraping, or AI. PDF extraction is deliberately optimized for D&D 5e monster statblocks, spell entries, and magic-item entries in common English and Spanish layouts. Extremely ornamented layouts, low-resolution scans, unusual translations, tables, and non-standard blocks can require normal Review UI correction. Spell and item prose remains descriptive rather than executable. The bundled data is a verified SRD 5.1 subset rather than the whole document. Equipment remains distinct from Magic Items.

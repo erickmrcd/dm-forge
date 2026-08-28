@@ -213,6 +213,12 @@ The job UI shows current stage/page, elapsed time, heartbeat, native/OCR counts,
 - Parser-only reprocessing loads persisted page items and skips rendering, preprocessing, and OCR.
 - Full reprocessing creates a traceable new job and never replaces the source document.
 
+## Typed content adapters
+
+The upload form requires an explicit content type: Monsters, Spells, or Magic Items. After normalized layout, the job runs only that adapter. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
+
+Spell parsing structures level, school, V/S/M, concentration, ritual, higher levels, and optional class-name text. Magic-item parsing structures category, rarity, attunement, optional attunement requirements, and description. Both preserve `rawText`, parser version, field confidence, page geometry, and multipage provenance. Reprocessing can reuse extraction for a different explicit content type.
+
 ## Tests
 
 Run:
@@ -224,7 +230,7 @@ pnpm test
 
 Python tests generate only original DM Forge fiction at runtime. Fast deterministic tests retain fake OCR engines for native/scanned/hybrid selection, layout, PSM fallback, parser validation, multipage joining, uncertain continuation, and false-continuation protection.
 
-The integration suite invokes installed Tesseract against raster-only PDFs and covers a scanned candidate, hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. The PostgreSQL integration additionally persists the real OCR candidate and imports the final Monster.
+The integration suite invokes installed Tesseract against raster-only PDFs and covers scanned Monster, Spell, and Magic Item candidates, a hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. PostgreSQL integration covers provenance, duplicate decisions, SRD regression, and Global Search.
 
 ## Configuration
 
@@ -243,10 +249,10 @@ The integration suite invokes installed Tesseract against raster-only PDFs and c
 
 - OCR is not infallible; very low resolution, damaged scans, unusual fonts, or severe backgrounds can fail.
 - Extremely ornamented or non-standard layouts can require manual region/text correction.
-- Continuation is deliberately conservative and may leave a genuinely related page for review rather than risk combining monsters.
+- Continuation is deliberately conservative and may leave a genuinely related page for review rather than risk combining distinct entries.
 - Orientation detection declines pages with too little text instead of guessing.
-- The deterministic parser is optimized for D&D 5e monster statblocks, not arbitrary RPG documents.
+- The deterministic adapters are optimized for common D&D 5e Monster, Spell, and Magic Item layouts, not arbitrary RPG documents.
 - PDF review uses the browser's inline viewer; there is no custom annotation layer.
-- Only monsters are detected. Spells, items, classes, subclasses, feats, species, backgrounds, encounters, and other content remain out of scope.
+- Classes, subclasses, feats, species, backgrounds, encounters, complex tables, and rules automation remain out of scope.
 
 For a failed or interrupted job, start with the UI message, then inspect `worker.log`, `error.json`, and—only when debug mode was explicitly enabled—the private debug directory. Never attach private artifacts to a public report without reviewing their content.

@@ -111,6 +111,12 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     String(timeoutSeconds),
     "--cancel-file",
     cancelPath,
+    "--content-type",
+    job.type === "SPELL_PDF"
+      ? "SPELLS"
+      : job.type === "MAGIC_ITEM_PDF"
+        ? "MAGIC_ITEMS"
+        : "MONSTERS",
   ];
   if (process.env.PDF_IMPORT_DEBUG?.toLowerCase() === "true") workerArguments.push("--debug");
   if (job.reuseExtraction && job.retryOfJobId) {
@@ -193,6 +199,15 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
 
   const result = workerResultSchema.parse(JSON.parse(await readFile(resultPath, "utf8")));
   if (result.jobId !== job.id) throw new Error("Worker result job identifier mismatch.");
+  const expectedContentType =
+    job.type === "SPELL_PDF"
+      ? "SPELLS"
+      : job.type === "MAGIC_ITEM_PDF"
+        ? "MAGIC_ITEMS"
+        : "MONSTERS";
+  if (result.contentType !== expectedContentType) {
+    throw new Error("Worker result content type mismatch.");
+  }
   const names = [
     ...new Set(
       result.candidates
@@ -200,44 +215,76 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
         .filter(Boolean),
     ),
   ];
-  const duplicates = await prisma.monster.findMany({
-    where: { normalizedName: { in: names }, ruleset: job.sourceDocument.sourceBook.ruleset },
-    select: { id: true, normalizedName: true },
-  });
+  const duplicates =
+    job.type === "SPELL_PDF"
+      ? await prisma.spell.findMany({
+          where: { normalizedName: { in: names }, ruleset: job.sourceDocument.sourceBook.ruleset },
+          select: { id: true, normalizedName: true },
+        })
+      : job.type === "MAGIC_ITEM_PDF"
+        ? await prisma.magicItem.findMany({
+            where: {
+              normalizedName: { in: names },
+              ruleset: job.sourceDocument.sourceBook.ruleset,
+            },
+            select: { id: true, normalizedName: true },
+          })
+        : await prisma.monster.findMany({
+            where: {
+              normalizedName: { in: names },
+              ruleset: job.sourceDocument.sourceBook.ruleset,
+            },
+            select: { id: true, normalizedName: true },
+          });
   const duplicateByName = new Map(
     duplicates.map((monster) => [monster.normalizedName, monster.id]),
   );
 
   await prisma.$transaction(async (transaction) => {
-    await transaction.monsterImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    if (job.type === "SPELL_PDF") {
+      await transaction.spellImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    } else if (job.type === "MAGIC_ITEM_PDF") {
+      await transaction.magicItemImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    } else {
+      await transaction.monsterImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    }
     for (const candidate of result.candidates) {
-      const duplicateMonsterId = duplicateByName.get(
-        normalizedMonsterName(candidate.parsedData.name),
-      );
-      await transaction.monsterImportCandidate.create({
-        data: {
-          importJobId: job.id,
-          sourcePageStart: candidate.sourcePageStart,
-          sourcePageEnd: candidate.sourcePageEnd,
-          extractionMethod: candidate.extractionMethod,
-          rawText: candidate.rawText,
-          sourceFragments: candidate.sourceFragments as Prisma.InputJsonValue,
-          parsedData: candidate.parsedData as Prisma.InputJsonValue,
-          fieldConfidence: candidate.fieldConfidence,
-          confidence: candidate.confidence,
-          confidenceLevel: candidate.confidenceLevel,
-          continuationConfidence: candidate.continuationConfidence,
-          status:
-            candidate.status === "FAILED"
-              ? "FAILED"
-              : duplicateMonsterId
-                ? "NEEDS_REVIEW"
-                : candidate.status,
-          validationErrors: candidate.validationErrors,
-          warnings: candidate.warnings,
-          duplicateMonsterId,
-        },
-      });
+      const duplicateId = duplicateByName.get(normalizedMonsterName(candidate.parsedData.name));
+      const data = {
+        importJobId: job.id,
+        sourcePageStart: candidate.sourcePageStart,
+        sourcePageEnd: candidate.sourcePageEnd,
+        extractionMethod: candidate.extractionMethod,
+        rawText: candidate.rawText,
+        sourceFragments: candidate.sourceFragments as Prisma.InputJsonValue,
+        parsedData: candidate.parsedData as Prisma.InputJsonValue,
+        fieldConfidence: candidate.fieldConfidence,
+        confidence: candidate.confidence,
+        confidenceLevel: candidate.confidenceLevel,
+        continuationConfidence: candidate.continuationConfidence,
+        status:
+          candidate.status === "FAILED"
+            ? ("FAILED" as const)
+            : duplicateId
+              ? ("NEEDS_REVIEW" as const)
+              : candidate.status,
+        validationErrors: candidate.validationErrors,
+        warnings: candidate.warnings,
+        parserVersion: result.parserVersion,
+      };
+      if (job.type === "SPELL_PDF") {
+        await transaction.spellImportCandidate.create({
+          data: { ...data, duplicateSpellId: duplicateId },
+        });
+      } else if (job.type === "MAGIC_ITEM_PDF") {
+        await transaction.magicItemImportCandidate.create({
+          data: { ...data, duplicateMagicItemId: duplicateId },
+        });
+      } else {
+        await transaction.monsterImportCandidate.create({
+          data: { ...data, duplicateMonsterId: duplicateId },
+        });
+      }
     }
     await transaction.importJob.update({
       where: { id: job.id },

@@ -12,6 +12,14 @@ import {
 } from "@/features/pdf-import/candidate-importer";
 import { candidateFromFormData } from "@/features/pdf-import/monster-data";
 import { candidateMonsterSchema } from "@/features/pdf-import/schemas";
+import { candidateMagicItemSchema, candidateSpellSchema } from "@/features/pdf-import/schemas";
+import { candidateSpellFromFormData } from "@/features/pdf-import/spell-data";
+import { candidateMagicItemFromFormData } from "@/features/pdf-import/magic-item-data";
+import {
+  importHighConfidenceContentCandidates,
+  importMagicItemCandidate,
+  importSpellCandidate,
+} from "@/features/pdf-import/content-candidate-importer";
 import { createPdfImportRetryJob } from "@/features/pdf-import/job-control";
 import { queuePdfImportJob } from "@/features/pdf-import/runner";
 import {
@@ -31,7 +39,16 @@ const uploadSchema = z.object({
   publisher: z.string().trim().max(160).optional(),
   ruleset: z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]),
   language: z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]),
+  contentType: z.enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS"]),
 });
+
+function importJobType(value: "MONSTERS" | "SPELLS" | "MAGIC_ITEMS") {
+  return value === "SPELLS"
+    ? ("SPELL_PDF" as const)
+    : value === "MAGIC_ITEMS"
+      ? ("MAGIC_ITEM_PDF" as const)
+      : ("MONSTER_PDF" as const);
+}
 
 function actionError(error: unknown): string {
   console.error(error);
@@ -58,6 +75,7 @@ export async function createPdfImportAction(
     publisher: formData.get("publisher"),
     ruleset: formData.get("ruleset"),
     language: formData.get("language"),
+    contentType: formData.get("contentType"),
   });
   if (!parsed.success)
     return { error: parsed.error.issues.map((issue) => issue.message).join(" ") };
@@ -114,7 +132,11 @@ export async function createPdfImportAction(
         },
       });
       return transaction.importJob.create({
-        data: { sourceDocumentId: document.id, ocrLanguage: parsed.data.language },
+        data: {
+          sourceDocumentId: document.id,
+          ocrLanguage: parsed.data.language,
+          type: importJobType(parsed.data.contentType),
+        },
       });
     });
     jobId = result.id;
@@ -139,17 +161,109 @@ export async function reprocessDocumentAction(
     redirect("/compendium/import?error=The+source+document+is+unavailable.");
   const previousJob = document.jobs[0];
   const reuseExtraction = formData?.get("mode") === "REUSE_EXTRACTION";
+  const requestedType = formData?.get("contentType");
+  const type =
+    requestedType === "SPELLS" || requestedType === "MAGIC_ITEMS" || requestedType === "MONSTERS"
+      ? importJobType(requestedType)
+      : (previousJob?.type ?? "MONSTER_PDF");
   const job = await prisma.importJob.create({
     data: {
       sourceDocumentId: document.id,
       ocrLanguage: previousJob?.ocrLanguage ?? document.sourceBook?.language ?? "AUTO",
       retryOfJobId: previousJob?.id,
       reuseExtraction,
+      type,
     },
   });
   queuePdfImportJob(job.id);
   revalidatePath("/compendium/import");
   redirect(`/compendium/import/jobs/${job.id}`);
+}
+
+export async function approveContentCandidateAction(
+  candidateId: string,
+  formData: FormData,
+): Promise<void> {
+  const contentType = formData.get("contentType");
+  const rawResolution = formData.get("duplicateResolution");
+  const resolution =
+    typeof rawResolution === "string" &&
+    ["ADD_SOURCE", "KEEP_SEPARATE", "REPLACE", "SKIP"].includes(rawResolution)
+      ? (rawResolution as DuplicateResolution)
+      : undefined;
+  try {
+    if (contentType === "SPELLS") {
+      const candidate = await prisma.spellImportCandidate.findUnique({
+        where: { id: candidateId },
+      });
+      if (!candidate) throw new Error("Spell candidate not found.");
+      if (candidate.duplicateSpellId && !resolution)
+        throw new Error("Choose a duplicate resolution.");
+      const data = candidateSpellFromFormData(
+        formData,
+        candidateSpellSchema.parse(candidate.parsedData),
+      );
+      await importSpellCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      revalidatePath("/compendium/spells");
+      redirect(
+        `/compendium/import/jobs/${candidate.importJobId}/review?notice=Candidate+imported.`,
+      );
+    }
+    if (contentType === "MAGIC_ITEMS") {
+      const candidate = await prisma.magicItemImportCandidate.findUnique({
+        where: { id: candidateId },
+      });
+      if (!candidate) throw new Error("Magic item candidate not found.");
+      if (candidate.duplicateMagicItemId && !resolution)
+        throw new Error("Choose a duplicate resolution.");
+      const data = candidateMagicItemFromFormData(
+        formData,
+        candidateMagicItemSchema.parse(candidate.parsedData),
+      );
+      await importMagicItemCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      revalidatePath("/compendium/magic-items");
+      redirect(
+        `/compendium/import/jobs/${candidate.importJobId}/review?notice=Candidate+imported.`,
+      );
+    }
+    throw new Error("Unsupported candidate content type.");
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "digest" in error) throw error;
+    const jobId = String(formData.get("jobId") ?? "");
+    redirect(reviewErrorHref(jobId, candidateId, error));
+  }
+}
+
+export async function rejectContentCandidateAction(candidateId: string, formData: FormData) {
+  const contentType = formData.get("contentType");
+  const jobId = String(formData.get("jobId") ?? "");
+  try {
+    if (contentType === "SPELLS")
+      await importSpellCandidate(prisma, candidateId, undefined, "SKIP");
+    else if (contentType === "MAGIC_ITEMS")
+      await importMagicItemCandidate(prisma, candidateId, undefined, "SKIP");
+    else throw new Error("Unsupported candidate content type.");
+  } catch (error) {
+    redirect(reviewErrorHref(jobId, candidateId, error));
+  }
+  revalidatePath(`/compendium/import/jobs/${jobId}`);
+  redirect(`/compendium/import/jobs/${jobId}/review?notice=Candidate+rejected.`);
+}
+
+export async function importHighConfidenceContentAction(
+  jobId: string,
+  type: "SPELL_PDF" | "MAGIC_ITEM_PDF",
+) {
+  try {
+    const count = await importHighConfidenceContentCandidates(prisma, jobId, type);
+    revalidatePath(type === "SPELL_PDF" ? "/compendium/spells" : "/compendium/magic-items");
+    redirect(
+      `/compendium/import/jobs/${jobId}/review?notice=${count}+high-confidence+candidate(s)+imported.`,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Bulk import failed.";
+    redirect(`/compendium/import/jobs/${jobId}/review?error=${encodeURIComponent(message)}`);
+  }
 }
 
 export async function retryImportJobAction(jobId: string): Promise<void> {
@@ -236,7 +350,7 @@ export async function deleteSourceDocumentAction(documentId: string): Promise<vo
   });
   revalidatePath("/compendium/import");
   redirect(
-    "/compendium/import?notice=The+private+PDF+was+deleted.+Imported+monsters+were+preserved.",
+    "/compendium/import?notice=The+private+PDF+was+deleted.+Imported+Compendium+entries+were+preserved.",
   );
 }
 

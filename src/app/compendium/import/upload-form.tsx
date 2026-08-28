@@ -30,7 +30,7 @@ export function UploadForm() {
       ) : null}
       <div className="form-grid">
         <div className="field field-wide">
-          <label htmlFor="document">Monster PDF</label>
+          <label htmlFor="document">Private PDF</label>
           <input
             className="input"
             id="document"
@@ -40,6 +40,20 @@ export function UploadForm() {
             required
           />
         </div>
+        <fieldset className="field field-wide">
+          <legend>Content type</legend>
+          <div className="actions">
+            <label>
+              <input name="contentType" type="radio" value="MONSTERS" defaultChecked /> Monsters
+            </label>
+            <label>
+              <input name="contentType" type="radio" value="SPELLS" /> Spells
+            </label>
+            <label>
+              <input name="contentType" type="radio" value="MAGIC_ITEMS" /> Magic Items
+            </label>
+          </div>
+        </fieldset>
         <div className="field">
           <label htmlFor="title">Book title</label>
           <input className="input" id="title" name="title" maxLength={200} required />

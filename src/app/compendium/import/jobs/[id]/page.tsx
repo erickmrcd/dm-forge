@@ -62,16 +62,34 @@ export default async function ImportJobPage({
           warnings: true,
         },
       },
+      spellCandidates: {
+        select: { status: true, confidenceLevel: true, duplicateSpellId: true, warnings: true },
+      },
+      magicItemCandidates: {
+        select: { status: true, confidenceLevel: true, duplicateMagicItemId: true, warnings: true },
+      },
     },
   });
   if (!job) notFound();
-  const high = job.candidates.filter((item) => item.confidenceLevel === "HIGH").length;
-  const lowOrReview = job.candidates.filter(
+  const candidates =
+    job.type === "SPELL_PDF"
+      ? job.spellCandidates
+      : job.type === "MAGIC_ITEM_PDF"
+        ? job.magicItemCandidates
+        : job.candidates;
+  const high = candidates.filter((item) => item.confidenceLevel === "HIGH").length;
+  const lowOrReview = candidates.filter(
     (item) => item.status === "NEEDS_REVIEW" || item.confidenceLevel === "LOW",
   ).length;
-  const rejected = job.candidates.filter((item) => item.status === "REJECTED").length;
-  const duplicates = job.candidates.filter((item) => item.duplicateMonsterId).length;
-  const warnings = job.candidates.reduce((total, item) => total + countIssues(item.warnings), 0);
+  const rejected = candidates.filter((item) => item.status === "REJECTED").length;
+  const duplicates = candidates.filter((item) =>
+    "duplicateMonsterId" in item
+      ? item.duplicateMonsterId
+      : "duplicateSpellId" in item
+        ? item.duplicateSpellId
+        : item.duplicateMagicItemId,
+  ).length;
+  const warnings = candidates.reduce((total, item) => total + countIssues(item.warnings), 0);
   const active = activeStatuses.has(job.status);
   const retryable = ["INTERRUPTED", "FAILED", "CANCELLED"].includes(job.status);
   const reusableExtraction = Array.isArray(job.pageMetadata) && job.pageMetadata.length > 0;
@@ -96,6 +114,21 @@ export default async function ImportJobPage({
             ) : null}
             {!active && !retryable && !job.sourceDocument.deletedAt ? (
               <form action={reprocessDocumentAction.bind(null, job.sourceDocument.id)}>
+                <select
+                  className="input"
+                  name="contentType"
+                  defaultValue={
+                    job.type === "SPELL_PDF"
+                      ? "SPELLS"
+                      : job.type === "MAGIC_ITEM_PDF"
+                        ? "MAGIC_ITEMS"
+                        : "MONSTERS"
+                  }
+                >
+                  <option value="MONSTERS">Monsters</option>
+                  <option value="SPELLS">Spells</option>
+                  <option value="MAGIC_ITEMS">Magic Items</option>
+                </select>
                 <button className="button" name="mode" type="submit" value="FULL">
                   <RefreshCw size={14} /> Reprocess
                 </button>
@@ -164,6 +197,10 @@ export default async function ImportJobPage({
         </div>
         <dl className="detail-list">
           <div style={{ display: "contents" }}>
+            <dt>Import type</dt>
+            <dd>{label(job.type.replace("_PDF", ""))}</dd>
+          </div>
+          <div style={{ display: "contents" }}>
             <dt>Current stage</dt>
             <dd>{label(job.status)}</dd>
           </div>
@@ -225,7 +262,7 @@ export default async function ImportJobPage({
           </dl>
           <pre>{JSON.stringify(job.pageMetadata, null, 2)}</pre>
         </details>
-        {job.candidates.length ? (
+        {candidates.length ? (
           <div className="form-actions">
             <Link
               className="button button-primary"
@@ -233,7 +270,16 @@ export default async function ImportJobPage({
             >
               Review candidates
             </Link>
-            <Link className="button" href="/compendium/monsters">
+            <Link
+              className="button"
+              href={
+                job.type === "SPELL_PDF"
+                  ? "/compendium/spells"
+                  : job.type === "MAGIC_ITEM_PDF"
+                    ? "/compendium/magic-items"
+                    : "/compendium/monsters"
+              }
+            >
               Open Compendium
             </Link>
           </div>
@@ -242,7 +288,15 @@ export default async function ImportJobPage({
             This page refreshes automatically while the local worker is running.
           </p>
         ) : (
-          <p className="muted small">No monster candidates were detected.</p>
+          <p className="muted small">
+            No complete{" "}
+            {job.type === "SPELL_PDF"
+              ? "spell"
+              : job.type === "MAGIC_ITEM_PDF"
+                ? "magic item"
+                : "monster"}{" "}
+            candidates were detected.
+          </p>
         )}
       </section>
       {!active && !job.sourceDocument.deletedAt ? (
