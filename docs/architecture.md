@@ -22,7 +22,7 @@ SRD records are exposed through read-only compendium routes. Homebrew monster ac
 
 There is no separate REST API. The application does not need one for a single Next.js client.
 
-Private PDF upload uses a Server Action, but analysis does not run inside that request. The action stores the validated file, creates `SourceBook`, `SourceDocument`, and `ImportJob` rows transactionally, launches a detached local runner, and redirects to a polling progress page. The only route handler in this feature resolves a `SourceDocument.id` to a contained private-storage path and streams the PDF inline for local review.
+Private PDF upload uses a Server Action, but analysis does not run inside that request. The action stores the validated file, creates `SourceBook`, `SourceDocument`, and `ImportJob` rows transactionally, wakes a concurrency-limited local queue runner, and redirects to a polling progress page. The only route handler in this feature resolves a `SourceDocument.id` to a contained private-storage path and streams the PDF inline for local review.
 
 ## Import flow
 
@@ -50,10 +50,12 @@ validated PDF upload
 private storage + SourceDocument SHA-256
         |
         v
-persisted ImportJob + detached local runner
+persisted ImportJob + concurrency-limited local runner
         |
         v
-Python: native/OCR → layout → detector → parser → validator
+Python: native/render → preprocessing → adaptive local OCR
+        → page segmentation → detector + continuation detector
+        → parser → validator
         |
         v
 atomic result.json → MonsterImportCandidate rows
@@ -65,9 +67,15 @@ review + explicit duplicate resolution
 Monster + MonsterSource
 ```
 
-The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`. Progress and results are atomic JSON files under the ignored private job directory; PostgreSQL remains authoritative for user-visible status. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost.
+The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`. Progress and results are atomic JSON files under the ignored private job directory; PostgreSQL remains authoritative for user-visible status and queue membership. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost.
 
-Extraction, OCR, reading-order reconstruction, detection, parsing, validation, confidence scoring, and persistence are separate modules. The parser never receives an entire document and never inserts a Monster. Candidate data and original extracted text must pass through review/import behavior first.
+Extraction, image preprocessing, OCR selection/fallback, reading-order reconstruction, page segmentation, statblock detection, cross-page continuation, parsing, validation, confidence scoring, and persistence are separate modules. The parser never decides whether pages continue and never inserts a Monster. Candidate data and original extracted text must pass through review/import behavior first.
+
+Preprocessing uses local Pillow/OpenCV and is conservative: OSD orientation, bounded deskew, contrast normalization, light denoise, conditional binarization, and optional upscale. Original and preprocessed OCR results compete on quality. The initial Tesseract PSM follows the detected layout and at most two alternative modes run after a low-quality result.
+
+Multipage candidates retain ordered source fragments with page number, bounding box, region role, and reading order. The continuation detector joins only high-confidence adjacent regions; uncertain continuity and ambiguous layouts route to review. Repeated headers and footers remain in the page model with low relevance rather than being destroyed.
+
+`ImportJob` rows receive periodic heartbeats. Queue startup and import pages reconcile stale active rows to `INTERRUPTED`; Retry creates a linked job for the same document. A private local scheduler lock prevents duplicate runners, `PDF_IMPORT_MAX_CONCURRENCY` bounds heavy work, and PostgreSQL—not the lock or process memory—remains the queue source of truth. Cancellation is cooperative between pages. Reprocessing can either rebuild every phase or reuse persisted page extraction and rerun detection/parsing.
 
 ## Rendering and queries
 
@@ -81,7 +89,7 @@ Campaign owns Adventures and NPCs. Adventure owns Chapters, Encounters, and Puzz
 
 Conditions, Equipment, and RuleArticle are independent global compendium records. Their schemas include stable slugs and source metadata so future legal datasets or homebrew workflows can use the same provenance boundary.
 
-Private source documents do not own imported Monsters. Soft-deleting a document removes the private PDF while retaining domain entities and provenance metadata. `MonsterSource.sourceDocumentId` is optional so an imported monster can survive a missing document. Duplicate detection uses normalized name plus ruleset and never crosses the 2014/2024 boundary.
+Private source documents do not own imported Monsters. Soft-deleting a document removes the private PDF while retaining domain entities and provenance metadata. `MonsterSource.sourceDocumentId` is optional so an imported monster can survive a missing document. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset and never crosses the 2014/2024 boundary.
 
 ## Deliberate limits
 

@@ -1,9 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileSearch, RefreshCw, Trash2 } from "lucide-react";
+import { FileSearch, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { prisma } from "@/lib/prisma";
-import { deleteSourceDocumentAction, reprocessDocumentAction } from "../../actions";
+import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
+import {
+  cancelImportJobAction,
+  deleteSourceDocumentAction,
+  reprocessDocumentAction,
+  retryImportJobAction,
+} from "../../actions";
 import { JobPoller } from "../../job-poller";
 
 const activeStatuses = new Set([
@@ -20,6 +26,21 @@ function label(value: string) {
   return value.replaceAll("_", " ").toLowerCase();
 }
 
+function countIssues(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function elapsed(startedAt: Date | null, completedAt: Date | null): string {
+  if (!startedAt) return "—";
+  const seconds = Math.max(
+    0,
+    Math.floor(((completedAt ?? new Date()).getTime() - startedAt.getTime()) / 1000),
+  );
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
+}
+
 export default async function ImportJobPage({
   params,
   searchParams,
@@ -28,12 +49,18 @@ export default async function ImportJobPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const [{ id }, { error }] = await Promise.all([params, searchParams]);
+  await reconcileStalePdfImportJobs();
   const job = await prisma.importJob.findUnique({
     where: { id },
     include: {
       sourceDocument: { include: { sourceBook: true } },
       candidates: {
-        select: { status: true, confidenceLevel: true, duplicateMonsterId: true },
+        select: {
+          status: true,
+          confidenceLevel: true,
+          duplicateMonsterId: true,
+          warnings: true,
+        },
       },
     },
   });
@@ -44,7 +71,10 @@ export default async function ImportJobPage({
   ).length;
   const rejected = job.candidates.filter((item) => item.status === "REJECTED").length;
   const duplicates = job.candidates.filter((item) => item.duplicateMonsterId).length;
+  const warnings = job.candidates.reduce((total, item) => total + countIssues(item.warnings), 0);
   const active = activeStatuses.has(job.status);
+  const retryable = ["INTERRUPTED", "FAILED", "CANCELLED"].includes(job.status);
+  const reusableExtraction = Array.isArray(job.pageMetadata) && job.pageMetadata.length > 0;
   const bookTitle = job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title;
   return (
     <>
@@ -64,10 +94,29 @@ export default async function ImportJobPage({
                 <FileSearch size={14} /> Open PDF
               </Link>
             ) : null}
-            {!active && !job.sourceDocument.deletedAt ? (
+            {!active && !retryable && !job.sourceDocument.deletedAt ? (
               <form action={reprocessDocumentAction.bind(null, job.sourceDocument.id)}>
-                <button className="button" type="submit">
+                <button className="button" name="mode" type="submit" value="FULL">
                   <RefreshCw size={14} /> Reprocess
+                </button>
+                {reusableExtraction ? (
+                  <button className="button" name="mode" type="submit" value="REUSE_EXTRACTION">
+                    <RotateCcw size={14} /> Reuse OCR, rerun parser
+                  </button>
+                ) : null}
+              </form>
+            ) : null}
+            {retryable && !job.sourceDocument.deletedAt ? (
+              <form action={retryImportJobAction.bind(null, job.id)}>
+                <button className="button button-primary" type="submit">
+                  <RotateCcw size={14} /> Retry
+                </button>
+              </form>
+            ) : null}
+            {active ? (
+              <form action={cancelImportJobAction.bind(null, job.id)}>
+                <button className="button button-danger" type="submit">
+                  <Square size={13} /> Cancel
                 </button>
               </form>
             ) : null}
@@ -84,8 +133,16 @@ export default async function ImportJobPage({
           <span className="stat-label">Pages</span>
         </div>
         <div className="stat">
+          <strong className="stat-value">{job.currentPage || "—"}</strong>
+          <span className="stat-label">Current page</span>
+        </div>
+        <div className="stat">
           <strong className="stat-value">{job.nativePages}</strong>
           <span className="stat-label">Native text</span>
+        </div>
+        <div className="stat">
+          <strong className="stat-value">{warnings}</strong>
+          <span className="stat-label">Warnings</span>
         </div>
         <div className="stat">
           <strong className="stat-value">{job.ocrPages}</strong>
@@ -106,6 +163,18 @@ export default async function ImportJobPage({
           <span className="badge">{label(job.status)}</span>
         </div>
         <dl className="detail-list">
+          <div style={{ display: "contents" }}>
+            <dt>Current stage</dt>
+            <dd>{label(job.status)}</dd>
+          </div>
+          <div style={{ display: "contents" }}>
+            <dt>Elapsed time</dt>
+            <dd>{elapsed(job.startedAt, job.completedAt)}</dd>
+          </div>
+          <div style={{ display: "contents" }}>
+            <dt>Last heartbeat</dt>
+            <dd>{job.lastHeartbeatAt?.toLocaleString() ?? "—"}</dd>
+          </div>
           <div style={{ display: "contents" }}>
             <dt>High confidence</dt>
             <dd>{high}</dd>
@@ -134,14 +203,28 @@ export default async function ImportJobPage({
             <dt>OCR language</dt>
             <dd>{label(job.ocrLanguage)}</dd>
           </div>
-          <div style={{ display: "contents" }}>
-            <dt>Versions</dt>
-            <dd>
-              Extractor {job.extractorVersion ?? "—"} · Parser {job.parserVersion ?? "—"} ·{" "}
-              {job.ocrEngine ?? "OCR not used"} {job.ocrVersion ?? ""}
-            </dd>
-          </div>
         </dl>
+        <details className="raw-source">
+          <summary>Technical details</summary>
+          <dl className="detail-list">
+            <div style={{ display: "contents" }}>
+              <dt>Versions</dt>
+              <dd>
+                Extractor {job.extractorVersion ?? "—"} · Parser {job.parserVersion ?? "—"} ·{" "}
+                {job.ocrEngine ?? "OCR not used"} {job.ocrVersion ?? ""}
+              </dd>
+            </div>
+            <div style={{ display: "contents" }}>
+              <dt>Retry source</dt>
+              <dd>{job.retryOfJobId ?? "—"}</dd>
+            </div>
+            <div style={{ display: "contents" }}>
+              <dt>Extraction mode</dt>
+              <dd>{job.reuseExtraction ? "Reused prior OCR/extraction" : "Full processing"}</dd>
+            </div>
+          </dl>
+          <pre>{JSON.stringify(job.pageMetadata, null, 2)}</pre>
+        </details>
         {job.candidates.length ? (
           <div className="form-actions">
             <Link

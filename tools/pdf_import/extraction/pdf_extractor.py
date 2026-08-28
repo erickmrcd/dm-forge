@@ -11,6 +11,10 @@ from tools.pdf_import.ocr.base import OcrEngine, OcrUnavailableError
 logger = logging.getLogger("dm_forge.pdf_import")
 
 
+class JobCancelledError(RuntimeError):
+    """Raised between pages after the durable job has requested cancellation."""
+
+
 @dataclass(frozen=True, slots=True)
 class NativeTextPolicy:
     minimum_alphanumeric_characters: int = 80
@@ -63,6 +67,8 @@ def extract_document(
     timeout_seconds: int,
     progress: Callable[[dict], None] | None = None,
     native_policy: NativeTextPolicy | None = None,
+    debug_directory: Path | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[DocumentPageLayout]:
     pymupdf = _pymupdf()
     policy = native_policy or NativeTextPolicy()
@@ -72,11 +78,14 @@ def extract_document(
     with pymupdf.open(document_path) as document:
         total_pages = document.page_count
         for index, page in enumerate(document):
+            if cancelled and cancelled():
+                raise JobCancelledError("PDF import was cancelled between pages.")
             page_number = index + 1
             native_items = _native_items(page)
             method = "NATIVE"
             items = native_items
             error_message = None
+            extraction_metadata: dict = {"extractionMethod": "NATIVE"}
 
             if not policy.is_usable(native_items):
                 method = "OCR"
@@ -84,19 +93,30 @@ def extract_document(
                 pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
                 pixmap.save(image_path)
                 try:
-                    items = ocr_engine.analyze_page(
+                    ocr_result = ocr_engine.analyze_page(
                         image_path=image_path,
                         requested_language=language,
                         page_width=float(page.rect.width),
                         page_height=float(page.rect.height),
                         timeout_seconds=timeout_seconds,
+                        debug_directory=debug_directory,
                     )
+                    items = ocr_result.items
+                    extraction_metadata = {
+                        "extractionMethod": "OCR",
+                        **ocr_result.metadata,
+                    }
                 except OcrUnavailableError as error:
                     items = []
                     error_message = str(error)
                 except Exception as error:  # per-page failures are preserved and processing continues
                     items = []
                     error_message = f"OCR failed on page {page_number}: {error}"
+                finally:
+                    image_path.unlink(missing_ok=True)
+                    image_path.with_name(f"{image_path.stem}-preprocessed.png").unlink(
+                        missing_ok=True
+                    )
 
             layout = DocumentPageLayout(
                 page_number=page_number,
@@ -105,6 +125,7 @@ def extract_document(
                 extraction_method=method,
                 items=items,
                 error=error_message,
+                extraction_metadata=extraction_metadata,
             )
             layouts.append(layout)
             logger.info(
@@ -121,6 +142,7 @@ def extract_document(
                         "stage": "OCR" if method == "OCR" else "EXTRACTING",
                         "totalPages": total_pages,
                         "processedPages": page_number,
+                        "currentPage": page_number,
                         "nativePages": sum(page.extraction_method == "NATIVE" for page in layouts),
                         "ocrPages": sum(page.extraction_method == "OCR" for page in layouts),
                         "failedPages": sum(page.error is not None for page in layouts),

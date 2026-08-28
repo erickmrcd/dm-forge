@@ -31,6 +31,7 @@ class DocumentPageLayout:
     items: list[DocumentTextItem]
     error: str | None = None
     regions: list[dict] = field(default_factory=list)
+    extraction_metadata: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         value = {
@@ -40,7 +41,14 @@ class DocumentPageLayout:
             "extractionMethod": self.extraction_method,
             "items": [item.to_dict() for item in self.items],
             "regions": self.regions,
+            "extractionMetadata": self.extraction_metadata,
         }
         if self.error:
             value["error"] = self.error
         return value
+
+
+@dataclass(slots=True)
+class OcrPageResult:
+    items: list[DocumentTextItem]
+    metadata: dict = field(default_factory=dict)

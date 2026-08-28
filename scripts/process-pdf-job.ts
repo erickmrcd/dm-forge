@@ -1,11 +1,11 @@
 import "dotenv/config";
-import { processPdfImportJob } from "../src/features/pdf-import/runner";
+import { runPdfImportQueue } from "../src/features/pdf-import/runner";
 import { prisma } from "../src/lib/prisma";
 
 const jobId = process.argv[2];
 if (!jobId) throw new Error("Usage: tsx scripts/process-pdf-job.ts <job-id>");
 
-processPdfImportJob(jobId)
+runPdfImportQueue(jobId)
   .catch(async (error) => {
     console.error(error instanceof Error ? error.message : error);
     const job = await prisma.importJob.findUnique({

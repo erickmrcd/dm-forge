@@ -1,3 +1,3 @@
-from .pdf_extractor import NativeTextPolicy, extract_document
+from .pdf_extractor import JobCancelledError, NativeTextPolicy, extract_document
 
-__all__ = ["NativeTextPolicy", "extract_document"]
+__all__ = ["JobCancelledError", "NativeTextPolicy", "extract_document"]
