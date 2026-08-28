@@ -62,6 +62,11 @@ describe.sequential("SRD 5.1 importer and integrations", () => {
       sourceReference: dataset.monsters[0]!.sourceReference,
     });
     expect(Number(monster.challengeRatingValue)).toBe(dataset.monsters[0]!.challengeRatingValue);
+    expect(
+      await prisma.monsterSource.count({
+        where: { monsterId: monster.id, sourceBook: { slug: "srd-5-1" }, importMethod: "SRD" },
+      }),
+    ).toBe(1);
   });
 
   it("is idempotent when the same dataset is imported twice", async () => {
@@ -80,6 +85,12 @@ describe.sequential("SRD 5.1 importer and integrations", () => {
       equipment: 1,
       rules: 1,
     });
+    const monster = await prisma.monster.findUniqueOrThrow({ where: { slug: slugs.monster } });
+    expect(
+      await prisma.monsterSource.count({
+        where: { monsterId: monster.id, sourceBook: { slug: "srd-5-1" }, importMethod: "SRD" },
+      }),
+    ).toBe(1);
   });
 
   it("rejects invalid source JSON before writing to the database", async () => {

@@ -6,6 +6,7 @@ import type { ActionState } from "@/components/entity-form";
 import { parseChallengeRating, slugify } from "@/domain/monster";
 import { parseNamedEntries, splitList } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
+import { normalizedMonsterName } from "@/features/pdf-import/monster-data";
 import {
   adventureSchema,
   campaignSchema,
@@ -50,6 +51,7 @@ function parseMap(value: string): Record<string, string> {
 function monsterData(data: ReturnType<typeof monsterSchema.parse>) {
   return {
     ...data,
+    normalizedName: normalizedMonsterName(data.name),
     subtype: data.subtype || null,
     armorClassDescription: data.armorClassDescription || null,
     challengeRatingValue: parseChallengeRating(data.challengeRating),
@@ -362,8 +364,10 @@ export async function updateMonsterAction(
       select: { sourceType: true },
     });
     if (!monster) return { error: "Monster not found." };
-    if (monster.sourceType === "SRD_5_1") {
-      return { error: "SRD 5.1 monsters are read-only. Create homebrew content instead." };
+    if (monster.sourceType !== "HOMEBREW") {
+      return {
+        error: "Imported monsters are read-only. Review or reprocess their source instead.",
+      };
     }
     await prisma.monster.update({ where: { id }, data: monsterData(parsed.data) });
   } catch (error) {
@@ -378,8 +382,8 @@ export async function deleteMonsterAction(id: string): Promise<void> {
     where: { id },
     select: { sourceType: true },
   });
-  if (monster?.sourceType === "SRD_5_1") {
-    redirect("/compendium/monsters?error=SRD+5.1+monsters+are+read-only.");
+  if (monster && monster.sourceType !== "HOMEBREW") {
+    redirect("/compendium/monsters?error=Imported+monsters+are+read-only.");
   }
   try {
     await prisma.monster.delete({ where: { id } });

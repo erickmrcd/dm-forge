@@ -7,6 +7,7 @@ import {
   BrainCircuit,
   Castle,
   Drama,
+  FileUp,
   Hammer,
   Map,
   PackageSearch,
@@ -37,6 +38,7 @@ const groups = [
       { href: "/compendium/conditions", label: "Conditions", icon: ShieldCheck },
       { href: "/compendium/equipment", label: "Equipment", icon: PackageSearch },
       { href: "/compendium/rules", label: "Rules", icon: ScrollText },
+      { href: "/compendium/import", label: "Import", icon: FileUp },
     ],
   },
   {

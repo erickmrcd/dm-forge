@@ -23,7 +23,84 @@ enum ClueVisibility {
 
 enum SourceType {
   SRD_5_1
+  PRIVATE_PDF
   HOMEBREW
+}
+
+enum Ruleset {
+  DND_5E_2014
+  DND_5E_2024
+  OTHER
+}
+
+enum SourceBookType {
+  SRD
+  PRIVATE
+  HOMEBREW
+}
+
+enum DocumentLanguage {
+  AUTO
+  ENGLISH
+  SPANISH
+  ENGLISH_SPANISH
+}
+
+enum DocumentProcessingStatus {
+  STORED
+  PROCESSING
+  READY
+  FAILED
+  DELETED
+}
+
+enum ImportJobType {
+  MONSTER_PDF
+}
+
+enum ImportJobStatus {
+  QUEUED
+  ANALYZING
+  EXTRACTING
+  OCR
+  DETECTING
+  PARSING
+  VALIDATING
+  REVIEW_REQUIRED
+  COMPLETED
+  INTERRUPTED
+  FAILED
+  CANCELLED
+}
+
+enum CandidateStatus {
+  DETECTED
+  PARSED
+  NEEDS_REVIEW
+  APPROVED
+  REJECTED
+  IMPORTED
+  FAILED
+}
+
+enum ConfidenceLevel {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum ExtractionMethod {
+  NATIVE
+  OCR
+  HYBRID
+}
+
+enum ImportMethod {
+  SRD
+  PRIVATE_PDF_NATIVE
+  PRIVATE_PDF_OCR
+  PRIVATE_PDF_HYBRID
+  MANUAL
 }
 
 model Campaign {
@@ -125,8 +202,9 @@ model Npc {
 }
 
 model Monster {
-  id                    String             @id @default(cuid())
-  slug                  String             @unique
+  id                    String                   @id @default(cuid())
+  slug                  String                   @unique
+  normalizedName        String                   @default("")
   name                  String
   size                  String
   type                  String
@@ -142,7 +220,7 @@ model Monster {
   swimSpeed             Int?
   climbSpeed            Int?
   burrowSpeed           Int?
-  hover                 Boolean            @default(false)
+  hover                 Boolean                  @default(false)
   strength              Int
   dexterity             Int
   constitution          Int
@@ -150,36 +228,179 @@ model Monster {
   wisdom                Int
   charisma              Int
   challengeRating       String
-  challengeRatingValue  Decimal            @db.Decimal(6, 3)
+  challengeRatingValue  Decimal                  @db.Decimal(6, 3)
   proficiencyBonus      Int?
   experiencePoints      Int?
-  savingThrows          Json               @default("{}")
-  skills                Json               @default("{}")
-  damageVulnerabilities String[]           @default([])
-  damageResistances     String[]           @default([])
-  damageImmunities      String[]           @default([])
-  conditionImmunities   String[]           @default([])
-  senses                String             @default("")
+  savingThrows          Json                     @default("{}")
+  skills                Json                     @default("{}")
+  damageVulnerabilities String[]                 @default([])
+  damageResistances     String[]                 @default([])
+  damageImmunities      String[]                 @default([])
+  conditionImmunities   String[]                 @default([])
+  senses                String                   @default("")
   passivePerception     Int?
-  languages             String             @default("")
-  traits                Json               @default("[]")
-  actions               Json               @default("[]")
-  bonusActions          Json               @default("[]")
-  reactions             Json               @default("[]")
-  legendaryActions      Json               @default("[]")
-  sourceType            SourceType         @default(HOMEBREW)
-  sourceReference       String             @default("")
-  notes                 String             @default("")
+  languages             String                   @default("")
+  traits                Json                     @default("[]")
+  actions               Json                     @default("[]")
+  bonusActions          Json                     @default("[]")
+  reactions             Json                     @default("[]")
+  legendaryActions      Json                     @default("[]")
+  lairActions           Json                     @default("[]")
+  regionalEffects       Json                     @default("[]")
+  spellcasting          Json                     @default("[]")
+  sourceType            SourceType               @default(HOMEBREW)
+  sourceReference       String                   @default("")
+  ruleset               Ruleset                  @default(DND_5E_2014)
+  notes                 String                   @default("")
   encounters            EncounterMonster[]
-  baseNpcs              Npc[]              @relation("NpcBaseMonster")
-  createdAt             DateTime           @default(now())
-  updatedAt             DateTime           @updatedAt
+  baseNpcs              Npc[]                    @relation("NpcBaseMonster")
+  sources               MonsterSource[]
+  duplicateCandidates   MonsterImportCandidate[] @relation("CandidateDuplicate")
+  importedCandidates    MonsterImportCandidate[] @relation("CandidateImported")
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
 
   @@index([name])
   @@index([challengeRatingValue])
   @@index([type])
   @@index([size])
   @@index([sourceType])
+  @@index([normalizedName, ruleset])
+}
+
+model SourceBook {
+  id             String            @id @default(cuid())
+  slug           String            @unique
+  title          String
+  shortName      String?
+  publisher      String?
+  ruleset        Ruleset
+  language       DocumentLanguage?
+  sourceType     SourceBookType
+  notes          String            @default("")
+  documents      SourceDocument[]
+  monsterSources MonsterSource[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([title])
+  @@index([ruleset, sourceType])
+}
+
+model SourceDocument {
+  id               String                   @id @default(cuid())
+  sourceBookId     String?
+  sourceBook       SourceBook?              @relation(fields: [sourceBookId], references: [id], onDelete: SetNull)
+  title            String
+  originalFilename String
+  storedFilename   String
+  storagePath      String
+  sha256           String                   @unique
+  mimeType         String
+  pageCount        Int?
+  fileSize         BigInt?
+  processingStatus DocumentProcessingStatus @default(STORED)
+  deletedAt        DateTime?
+  jobs             ImportJob[]
+  monsterSources   MonsterSource[]
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  @@index([sourceBookId])
+  @@index([processingStatus])
+}
+
+model ImportJob {
+  id                 String                   @id @default(cuid())
+  sourceDocumentId   String
+  sourceDocument     SourceDocument           @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+  type               ImportJobType            @default(MONSTER_PDF)
+  status             ImportJobStatus          @default(QUEUED)
+  ocrLanguage        DocumentLanguage         @default(AUTO)
+  totalPages         Int                      @default(0)
+  processedPages     Int                      @default(0)
+  currentPage        Int                      @default(0)
+  nativePages        Int                      @default(0)
+  ocrPages           Int                      @default(0)
+  failedPages        Int                      @default(0)
+  detectedCandidates Int                      @default(0)
+  validCandidates    Int                      @default(0)
+  reviewCandidates   Int                      @default(0)
+  failedCandidates   Int                      @default(0)
+  importedCandidates Int                      @default(0)
+  startedAt          DateTime?
+  completedAt        DateTime?
+  lastHeartbeatAt    DateTime?
+  interruptedAt      DateTime?
+  cancelledAt        DateTime?
+  errorMessage       String?
+  extractorVersion   String?
+  parserVersion      String?
+  ocrEngine          String?
+  ocrVersion         String?
+  pageMetadata       Json                     @default("[]")
+  reuseExtraction    Boolean                  @default(false)
+  retryOfJobId       String?
+  retryOfJob         ImportJob?               @relation("ImportJobRetry", fields: [retryOfJobId], references: [id], onDelete: SetNull)
+  retries            ImportJob[]              @relation("ImportJobRetry")
+  candidates         MonsterImportCandidate[]
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  @@index([sourceDocumentId])
+  @@index([status])
+  @@index([status, lastHeartbeatAt])
+  @@index([retryOfJobId])
+}
+
+model MonsterImportCandidate {
+  id                 String           @id @default(cuid())
+  importJobId        String
+  importJob          ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  sourcePageStart    Int
+  sourcePageEnd      Int
+  extractionMethod   ExtractionMethod
+  rawText            String
+  sourceFragments    Json             @default("[]")
+  parsedData         Json
+  fieldConfidence    Json             @default("{}")
+  confidence         Decimal          @db.Decimal(5, 4)
+  confidenceLevel    ConfidenceLevel
+  continuationConfidence Decimal?      @db.Decimal(5, 4)
+  status             CandidateStatus  @default(DETECTED)
+  validationErrors   Json             @default("[]")
+  warnings           Json             @default("[]")
+  duplicateMonsterId String?
+  duplicateMonster   Monster?         @relation("CandidateDuplicate", fields: [duplicateMonsterId], references: [id], onDelete: SetNull)
+  importedMonsterId  String?
+  importedMonster    Monster?         @relation("CandidateImported", fields: [importedMonsterId], references: [id], onDelete: SetNull)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([confidenceLevel])
+  @@index([duplicateMonsterId])
+  @@index([importedMonsterId])
+}
+
+model MonsterSource {
+  id               String          @id @default(cuid())
+  monsterId        String
+  monster          Monster         @relation(fields: [monsterId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([monsterId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
 }
 
 model Condition {

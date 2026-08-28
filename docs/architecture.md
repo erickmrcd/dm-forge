@@ -11,6 +11,8 @@ DM Forge is a modular monolith built with the Next.js App Router and one Postgre
 - `src/lib` contains the Prisma singleton, form schemas, and small formatting helpers.
 - `prisma` is the source of truth for persistence and migrations. Its seed contains only fictional DM Forge demonstration content.
 - `data/srd-5.1` is the versioned, normalized input to the compendium import; it is not a runtime API dependency.
+- `src/features/pdf-import` owns private storage, worker orchestration, the JSON contract, candidate validation, and explicit import behavior.
+- `tools/pdf_import` is a small local Python worker. It is part of the modular monolith deployment, not a network service.
 
 ## Request and mutation flow
 
@@ -19,6 +21,8 @@ Server Components read through the generated Prisma client. Mutating forms call 
 SRD records are exposed through read-only compendium routes. Homebrew monster actions set `sourceType = HOMEBREW`; update and delete actions reject `SRD_5_1` records. The UI derives editability from that source type rather than storing another boolean.
 
 There is no separate REST API. The application does not need one for a single Next.js client.
+
+Private PDF upload uses a Server Action, but analysis does not run inside that request. The action stores the validated file, creates `SourceBook`, `SourceDocument`, and `ImportJob` rows transactionally, wakes a concurrency-limited local queue runner, and redirects to a polling progress page. The only route handler in this feature resolves a `SourceDocument.id` to a contained private-storage path and streams the PDF inline for local review.
 
 ## Import flow
 
@@ -37,11 +41,47 @@ read-only compendium records
 
 `scripts/import-srd.ts` reads all four collections before opening the write transaction. Invalid JSON reports the filename, entry index, field path, and validation reason. A valid dataset is transformed and upserted by stable slug. Re-running it updates owned SRD records without creating duplicates. A collision with a homebrew monster slug aborts instead of overwriting user content.
 
+## Private PDF import flow
+
+```text
+validated PDF upload
+        |
+        v
+private storage + SourceDocument SHA-256
+        |
+        v
+persisted ImportJob + concurrency-limited local runner
+        |
+        v
+Python: native/render → preprocessing → adaptive local OCR
+        → page segmentation → detector + continuation detector
+        → parser → validator
+        |
+        v
+atomic result.json → MonsterImportCandidate rows
+        |
+        v
+review + explicit duplicate resolution
+        |
+        v
+Monster + MonsterSource
+```
+
+The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`. Progress and results are atomic JSON files under the ignored private job directory; PostgreSQL remains authoritative for user-visible status and queue membership. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost.
+
+Extraction, image preprocessing, OCR selection/fallback, reading-order reconstruction, page segmentation, statblock detection, cross-page continuation, parsing, validation, confidence scoring, and persistence are separate modules. The parser never decides whether pages continue and never inserts a Monster. Candidate data and original extracted text must pass through review/import behavior first.
+
+Preprocessing uses local Pillow/OpenCV and is conservative: OSD orientation, bounded deskew, contrast normalization, light denoise, conditional binarization, and optional upscale. Original and preprocessed OCR results compete on quality. The initial Tesseract PSM follows the detected layout and at most two alternative modes run after a low-quality result.
+
+Multipage candidates retain ordered source fragments with page number, bounding box, region role, and reading order. The continuation detector joins only high-confidence adjacent regions; uncertain continuity and ambiguous layouts route to review. Repeated headers and footers remain in the page model with low relevance rather than being destroyed.
+
+`ImportJob` rows receive periodic heartbeats. Queue startup and import pages reconcile stale active rows to `INTERRUPTED`; Retry creates a linked job for the same document. A private local scheduler lock prevents duplicate runners, `PDF_IMPORT_MAX_CONCURRENCY` bounds heavy work, and PostgreSQL—not the lock or process memory—remains the queue source of truth. Cancellation is cooperative between pages. Reprocessing can either rebuild every phase or reuse persisted page extraction and rerun detection/parsing.
+
 ## Rendering and queries
 
 Pages and data components are Server Components by default. Only the sidebar (active-route state) and reusable entity form (`useActionState`) are Client Components.
 
-The monster list composes PostgreSQL filters and ordering in one query, is paginated, and loads filter facets in parallel. Indexed source, name, numeric CR, size, and type columns support this access pattern. The global search executes one bounded query per entity type in parallel and constructs source-aware monster routes; it does not perform per-result lookups.
+The monster list composes PostgreSQL filters and ordering in one query, is paginated, and loads filter facets in parallel. Indexed source, name, numeric CR, size, type, normalized name/ruleset, and provenance columns support this access pattern. The global search executes one bounded query per entity type in parallel and constructs source-aware monster routes; it does not perform per-result lookups.
 
 ## Data ownership
 
@@ -49,6 +89,8 @@ Campaign owns Adventures and NPCs. Adventure owns Chapters, Encounters, and Puzz
 
 Conditions, Equipment, and RuleArticle are independent global compendium records. Their schemas include stable slugs and source metadata so future legal datasets or homebrew workflows can use the same provenance boundary.
 
+Private source documents do not own imported Monsters. Soft-deleting a document removes the private PDF while retaining domain entities and provenance metadata. `MonsterSource.sourceDocumentId` is optional so an imported monster can survive a missing document. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset and never crosses the 2014/2024 boundary.
+
 ## Deliberate limits
 
-The application has one trusted local DM and no authentication or authorization. Statblock entries and rule prose are descriptive data, not an executable rules engine. Puzzle effects remain DM notes, and encounter XP is a basic unadjusted sum. The bundled compendium is a deliberately useful SRD subset; its importer is ready for additional validated SRD entries and categories.
+The application has one trusted local DM and no authentication or authorization. Private PDF serving is therefore local-installation privacy, not multi-user access control. Statblock entries and rule prose are descriptive data, not an executable rules engine. Puzzle effects remain DM notes, and encounter XP is a basic unadjusted sum. The bundled compendium is a deliberately useful SRD subset; its importer is ready for additional validated SRD entries and categories. PDF layout and parsing limitations are documented in [pdf-import.md](pdf-import.md).

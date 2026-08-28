@@ -77,7 +77,11 @@ export default async function EncounterPage({
                   <div className="muted small">
                     CR {participant.monster.challengeRating} ·{" "}
                     {participant.monster.experiencePoints?.toLocaleString() ?? "—"} XP each ·{" "}
-                    {participant.monster.sourceType === "SRD_5_1" ? "SRD 5.1" : "Homebrew"}
+                    {participant.monster.sourceType === "SRD_5_1"
+                      ? "SRD 5.1"
+                      : participant.monster.sourceType === "PRIVATE_PDF"
+                        ? "Private PDF"
+                        : "Homebrew"}
                     {participant.notes ? ` · ${participant.notes}` : ""}
                   </div>
                 </Link>
@@ -106,7 +110,12 @@ export default async function EncounterPage({
             {monsters.map((monster) => (
               <option value={monster.id} key={monster.id}>
                 {monster.name} (CR {monster.challengeRating} ·{" "}
-                {monster.sourceType === "SRD_5_1" ? "SRD" : "Homebrew"})
+                {monster.sourceType === "SRD_5_1"
+                  ? "SRD"
+                  : monster.sourceType === "PRIVATE_PDF"
+                    ? "Private PDF"
+                    : "Homebrew"}
+                )
               </option>
             ))}
           </select>

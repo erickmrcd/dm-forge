@@ -1,0 +1,94 @@
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { normalizedMonsterName, validateCandidate } from "../src/features/pdf-import/monster-data";
+import { resolvePathInsideRoot } from "../src/features/pdf-import/private-path";
+import { pdfImportMaxConcurrency } from "../src/features/pdf-import/job-policy";
+import type { CandidateMonsterData } from "../src/features/pdf-import/schemas";
+
+const candidate: CandidateMonsterData = {
+  name: "Ash Cavern Stalker",
+  size: "Medium",
+  type: "monstrosity",
+  subtype: null,
+  alignment: "neutral evil",
+  armorClass: 15,
+  armorClassDescription: "natural armor",
+  hitPoints: 52,
+  hitDice: "8d8 + 16",
+  speed: "30 ft., climb 20 ft.",
+  walkSpeed: 30,
+  flySpeed: null,
+  swimSpeed: null,
+  climbSpeed: 20,
+  burrowSpeed: null,
+  hover: false,
+  strength: 16,
+  dexterity: 14,
+  constitution: 15,
+  intelligence: 6,
+  wisdom: 12,
+  charisma: 7,
+  savingThrows: {},
+  skills: { Stealth: "+4" },
+  damageVulnerabilities: [],
+  damageResistances: [],
+  damageImmunities: [],
+  conditionImmunities: [],
+  senses: "darkvision 60 ft., passive Perception 13",
+  passivePerception: 13,
+  languages: "understands Terran",
+  challengeRating: "3",
+  challengeRatingValue: 3,
+  experiencePoints: 700,
+  proficiencyBonus: 2,
+  traits: [{ name: "Ash Camouflage", description: "Advantage on Stealth checks in ash." }],
+  actions: [{ name: "Claw", description: "Melee Weapon Attack: +5 to hit." }],
+  bonusActions: [],
+  reactions: [],
+  legendaryActions: [],
+  lairActions: [],
+  regionalEffects: [],
+  spellcasting: [],
+};
+
+describe("PDF import domain helpers", () => {
+  it("normalizes names consistently for duplicate detection", () => {
+    expect(normalizedMonsterName("  Ásh—Cavern STALKER ")).toBe("ash cavern stalker");
+  });
+
+  it("keeps valid fictional candidate data importable", () => {
+    expect(validateCandidate(candidate).filter((issue) => issue.severity === "INVALID")).toEqual(
+      [],
+    );
+  });
+
+  it("flags suspicious OCR dice without silently changing it", () => {
+    const issues = validateCandidate({ ...candidate, hitDice: "2dB + 4" });
+    expect(issues).toContainEqual(
+      expect.objectContaining({ field: "hitDice", code: "SUSPECT_OCR_DICE" }),
+    );
+  });
+
+  it("prevents path traversal outside private storage", () => {
+    const root = path.resolve("storage/private");
+    expect(() => resolvePathInsideRoot(root, "../../secrets.pdf")).toThrow(
+      "outside private storage",
+    );
+    expect(() => resolvePathInsideRoot(root, path.resolve("secrets.pdf"))).toThrow(
+      "relative paths",
+    );
+    expect(resolvePathInsideRoot(root, "documents/example.pdf")).toBe(
+      path.join(root, "documents", "example.pdf"),
+    );
+  });
+
+  it("limits heavy PDF work to one concurrent job by default", () => {
+    const previous = process.env.PDF_IMPORT_MAX_CONCURRENCY;
+    delete process.env.PDF_IMPORT_MAX_CONCURRENCY;
+    expect(pdfImportMaxConcurrency()).toBe(1);
+    process.env.PDF_IMPORT_MAX_CONCURRENCY = "2";
+    expect(pdfImportMaxConcurrency()).toBe(2);
+    if (previous === undefined) delete process.env.PDF_IMPORT_MAX_CONCURRENCY;
+    else process.env.PDF_IMPORT_MAX_CONCURRENCY = previous;
+  });
+});

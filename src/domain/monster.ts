@@ -57,9 +57,9 @@ export function slugify(value: string): string {
 export function monsterHref(monster: {
   id: string;
   slug: string;
-  sourceType: "SRD_5_1" | "HOMEBREW";
+  sourceType: "SRD_5_1" | "PRIVATE_PDF" | "HOMEBREW";
 }): string {
-  return monster.sourceType === "SRD_5_1"
-    ? `/compendium/monsters/${monster.slug}`
-    : `/monsters/${monster.id}`;
+  return monster.sourceType === "HOMEBREW"
+    ? `/monsters/${monster.id}`
+    : `/compendium/monsters/${monster.slug}`;
 }
