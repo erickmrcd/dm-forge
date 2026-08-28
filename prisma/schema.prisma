@@ -58,6 +58,8 @@ enum ImportJobType {
   MONSTER_PDF
   SPELL_PDF
   MAGIC_ITEM_PDF
+  CHARACTER_CLASS_PDF
+  FEAT_PDF
 }
 
 enum SpellSchool {
@@ -319,6 +321,9 @@ model SourceBook {
   monsterSources   MonsterSource[]
   spellSources     SpellSource[]
   magicItemSources MagicItemSource[]
+  classSources     ClassSource[]
+  subclassSources  SubclassSource[]
+  featSources      FeatSource[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
@@ -327,25 +332,31 @@ model SourceBook {
 }
 
 model SourceDocument {
-  id               String                   @id @default(cuid())
-  sourceBookId     String?
-  sourceBook       SourceBook?              @relation(fields: [sourceBookId], references: [id], onDelete: SetNull)
-  title            String
-  originalFilename String
-  storedFilename   String
-  storagePath      String
-  sha256           String                   @unique
-  mimeType         String
-  pageCount        Int?
-  fileSize         BigInt?
-  processingStatus DocumentProcessingStatus @default(STORED)
-  deletedAt        DateTime?
-  jobs             ImportJob[]
-  monsterSources   MonsterSource[]
-  spellSources     SpellSource[]
-  magicItemSources MagicItemSource[]
-  createdAt        DateTime                 @default(now())
-  updatedAt        DateTime                 @updatedAt
+  id                     String                   @id @default(cuid())
+  sourceBookId           String?
+  sourceBook             SourceBook?              @relation(fields: [sourceBookId], references: [id], onDelete: SetNull)
+  title                  String
+  originalFilename       String
+  storedFilename         String
+  storagePath            String
+  sha256                 String                   @unique
+  mimeType               String
+  pageCount              Int?
+  fileSize               BigInt?
+  processingStatus       DocumentProcessingStatus @default(STORED)
+  deletedAt              DateTime?
+  jobs                   ImportJob[]
+  monsterSources         MonsterSource[]
+  spellSources           SpellSource[]
+  magicItemSources       MagicItemSource[]
+  classSources           ClassSource[]
+  subclassSources        SubclassSource[]
+  featSources            FeatSource[]
+  classFeatures          ClassFeature[]
+  subclassFeatures       SubclassFeature[]
+  classProgressionLevels ClassProgressionLevel[]
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
 
   @@index([sourceBookId])
   @@index([processingStatus])
@@ -387,6 +398,13 @@ model ImportJob {
   candidates          MonsterImportCandidate[]
   spellCandidates     SpellImportCandidate[]
   magicItemCandidates MagicItemImportCandidate[]
+  classCandidates     ClassImportCandidate[]
+  featCandidates      FeatImportCandidate[]
+  detectedClasses     Int                        @default(0)
+  detectedSubclasses  Int                        @default(0)
+  detectedFeatures    Int                        @default(0)
+  progressionRows     Int                        @default(0)
+  warningCount        Int                        @default(0)
   createdAt           DateTime                   @default(now())
   updatedAt           DateTime                   @updatedAt
 
@@ -394,6 +412,278 @@ model ImportJob {
   @@index([status])
   @@index([status, lastHeartbeatAt])
   @@index([retryOfJobId])
+}
+
+model CharacterClass {
+  id                       String                  @id @default(cuid())
+  slug                     String                  @unique
+  normalizedName           String                  @default("")
+  name                     String
+  description              String?
+  hitDie                   Int
+  hitDieSourceText         String?
+  primaryAbilities         String[]                @default([])
+  savingThrowProficiencies String[]                @default([])
+  armorProficiencies       String[]                @default([])
+  weaponProficiencies      String[]                @default([])
+  toolProficiencies        String[]                @default([])
+  skillChoices             Json                    @default("{}")
+  startingEquipment        Json                    @default("[]")
+  startingGold             String?
+  sourceType               SourceType              @default(PRIVATE_PDF)
+  sourceReference          String                  @default("")
+  ruleset                  Ruleset                 @default(DND_5E_2014)
+  progressionLevels        ClassProgressionLevel[]
+  features                 ClassFeature[]
+  subclasses               Subclass[]
+  sources                  ClassSource[]
+  duplicateCandidates      ClassImportCandidate[]  @relation("ClassCandidateDuplicate")
+  importedCandidates       ClassImportCandidate[]  @relation("ClassCandidateImported")
+  candidateParentMatches   ClassImportCandidate[]  @relation("ClassCandidateParentMatch")
+  createdAt                DateTime                @default(now())
+  updatedAt                DateTime                @updatedAt
+
+  @@index([name])
+  @@index([ruleset])
+  @@index([normalizedName, ruleset])
+  @@map("Class")
+}
+
+model ClassProgressionLevel {
+  id               String          @id @default(cuid())
+  classId          String
+  characterClass   CharacterClass  @relation(fields: [classId], references: [id], onDelete: Restrict)
+  level            Int
+  proficiencyBonus Int?
+  featureNames     String[]        @default([])
+  progressionData  Json            @default("{}")
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  sourcePage       Int?
+  tableConfidence  Decimal?        @db.Decimal(5, 4)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([classId, level])
+  @@index([classId, level])
+  @@index([sourceDocumentId])
+}
+
+model ClassFeature {
+  id               String          @id @default(cuid())
+  classId          String
+  characterClass   CharacterClass  @relation(fields: [classId], references: [id], onDelete: Restrict)
+  name             String
+  level            Int
+  description      String
+  order            Int
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([classId, order])
+  @@index([classId, level])
+  @@index([sourceDocumentId])
+}
+
+model Subclass {
+  id                  String                 @id @default(cuid())
+  classId             String
+  characterClass      CharacterClass         @relation(fields: [classId], references: [id], onDelete: Restrict)
+  slug                String                 @unique
+  normalizedName      String                 @default("")
+  name                String
+  description         String?
+  sourceType          SourceType             @default(PRIVATE_PDF)
+  sourceReference     String                 @default("")
+  ruleset             Ruleset                @default(DND_5E_2014)
+  features            SubclassFeature[]
+  sources             SubclassSource[]
+  duplicateCandidates ClassImportCandidate[] @relation("SubclassCandidateDuplicate")
+  importedCandidates  ClassImportCandidate[] @relation("SubclassCandidateImported")
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@unique([classId, normalizedName, ruleset])
+  @@index([name])
+  @@index([classId])
+  @@index([ruleset])
+}
+
+model SubclassFeature {
+  id               String          @id @default(cuid())
+  subclassId       String
+  subclass         Subclass        @relation(fields: [subclassId], references: [id], onDelete: Restrict)
+  name             String
+  level            Int
+  description      String
+  order            Int
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([subclassId, order])
+  @@index([subclassId, level])
+  @@index([sourceDocumentId])
+}
+
+model Feat {
+  id                  String                @id @default(cuid())
+  slug                String                @unique
+  normalizedName      String                @default("")
+  name                String
+  description         String
+  prerequisiteText    String?
+  repeatable          Boolean?
+  sourceType          SourceType            @default(PRIVATE_PDF)
+  sourceReference     String                @default("")
+  ruleset             Ruleset               @default(DND_5E_2014)
+  sources             FeatSource[]
+  duplicateCandidates FeatImportCandidate[] @relation("FeatCandidateDuplicate")
+  importedCandidates  FeatImportCandidate[] @relation("FeatCandidateImported")
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  @@index([name])
+  @@index([ruleset])
+  @@index([normalizedName, ruleset])
+}
+
+model ClassImportCandidate {
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  candidateKind          String
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateClassId       String?
+  duplicateClass         CharacterClass?  @relation("ClassCandidateDuplicate", fields: [duplicateClassId], references: [id], onDelete: SetNull)
+  duplicateSubclassId    String?
+  duplicateSubclass      Subclass?        @relation("SubclassCandidateDuplicate", fields: [duplicateSubclassId], references: [id], onDelete: SetNull)
+  matchedParentClassId   String?
+  matchedParentClass     CharacterClass?  @relation("ClassCandidateParentMatch", fields: [matchedParentClassId], references: [id], onDelete: SetNull)
+  importedClassId        String?
+  importedClass          CharacterClass?  @relation("ClassCandidateImported", fields: [importedClassId], references: [id], onDelete: SetNull)
+  importedSubclassId     String?
+  importedSubclass       Subclass?        @relation("SubclassCandidateImported", fields: [importedSubclassId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([candidateKind])
+  @@index([confidenceLevel])
+  @@index([duplicateClassId])
+  @@index([duplicateSubclassId])
+  @@index([matchedParentClassId])
+}
+
+model FeatImportCandidate {
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateFeatId        String?
+  duplicateFeat          Feat?            @relation("FeatCandidateDuplicate", fields: [duplicateFeatId], references: [id], onDelete: SetNull)
+  importedFeatId         String?
+  importedFeat           Feat?            @relation("FeatCandidateImported", fields: [importedFeatId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([confidenceLevel])
+  @@index([duplicateFeatId])
+  @@index([importedFeatId])
+}
+
+model ClassSource {
+  id               String          @id @default(cuid())
+  classId          String
+  characterClass   CharacterClass  @relation(fields: [classId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([classId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
+}
+
+model SubclassSource {
+  id               String          @id @default(cuid())
+  subclassId       String
+  subclass         Subclass        @relation(fields: [subclassId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([subclassId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
+}
+
+model FeatSource {
+  id               String          @id @default(cuid())
+  featId           String
+  feat             Feat            @relation(fields: [featId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([featId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
 }
 
 model MonsterImportCandidate {

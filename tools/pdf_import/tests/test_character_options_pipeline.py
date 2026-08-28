@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import unittest
+import tempfile
+from pathlib import Path
+
+from tools.pdf_import.character_classes import ClassSectionDetector, ClassSectionParser
+from tools.pdf_import.character_classes.validator import validate_character_option
+from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
+from tools.pdf_import.feats import FeatBlockDetector, FeatBlockParser
+from tools.pdf_import.layout import normalize_document_layout
+from tools.pdf_import.process import run
+from tools.pdf_import.tests.fixture_factory import native_text_pdf
+
+
+WARDEN_HEADER = """WARDEN
+Hit Points
+Hit Dice: d10 per warden level
+Primary Ability: Wisdom
+Saving Throws: Strength, Wisdom
+Proficiencies
+Armor: Light armor, medium armor, shields
+Weapons: Simple weapons
+Tools: Herbalism kit
+Skills: Choose two nature skills
+Equipment: A shield and a traveler's pack
+Level Proficiency Bonus Features Wards
+1 +2 Guardian's Mark 2
+2 +2 Earthen Step 2
+3 +2 Warden Path 3
+"""
+
+WARDEN_FEATURES = """CLASS FEATURES
+Level 1
+Guardian's Mark
+You place an original protective mark that warns nearby allies of danger.
+Level 2
+Earthen Step
+You cross loose stone without disturbing it and leave no ordinary trail.
+Level 3
+Warden Path
+You choose a path that shapes how your vigilance protects the wild frontier.
+"""
+
+STONE_SENTINEL = """PATH OF THE STONE SENTINEL
+Level 3
+Sentinel Stance
+You root your footing and shelter a nearby ally behind a wall of patient stone.
+Level 7
+Granite Reprisal
+When a marked creature strikes your ally, stone answers with a harmless warning crack.
+"""
+
+BARD = """BARD
+Hit Points
+Hit Dice: d8 per bard level
+Primary Ability: Charisma
+Saving Throws: Dexterity, Charisma
+Proficiencies
+Armor: Light armor
+Weapons: Simple weapons
+Equipment: A musical instrument
+Level Proficiency Bonus Features
+1 +2 First Chord
+"""
+
+SUPPLEMENT = """New Subclass Option
+PATH OF THE STONE SENTINEL
+for Warden
+Level 3
+Sentinel Stance
+You root your footing and shelter a nearby ally behind patient stone.
+Level 7
+Granite Reprisal
+Stone answers when an ally is threatened nearby.
+"""
+
+IRON_MEMORY = """IRON MEMORY
+Prerequisite: Level 4+
+You have trained your memory against distraction. You can perfectly recall a short route traveled during the last day.
+"""
+
+PATIENT_LISTENER = """PATIENT LISTENER
+You attend to every careful word spoken nearby and can summarize the exchange with unusual clarity after a short rest.
+"""
+
+
+def items(text: str, page_number: int, x: float = 40, start_y: float = 60, width: float = 500) -> list[DocumentTextItem]:
+    return [
+        DocumentTextItem(text=line, x=x, y=start_y + index * 18, width=width, height=11, block=page_number, line=index, confidence=0.93)
+        for index, line in enumerate(text.strip().splitlines())
+    ]
+
+
+def page(number: int, text: str, method: str = "NATIVE") -> DocumentPageLayout:
+    result = DocumentPageLayout(number, 612, 792, method, items(text, number))
+    normalize_document_layout([result])
+    return result
+
+
+def progression_page(number: int = 2) -> DocumentPageLayout:
+    cells = [
+        ("Level", 40, 80), ("Proficiency Bonus", 110, 80), ("Features", 250, 80), ("Wards", 450, 80),
+        ("1", 40, 105), ("+2", 110, 105), ("Guardian's Mark", 250, 105), ("2", 450, 105),
+        ("2", 40, 130), ("+2", 110, 130), ("Earthen Step", 250, 130), ("2", 450, 130),
+        ("3", 40, 155), ("+2", 110, 155), ("Warden Path", 250, 155), ("3", 450, 155),
+    ]
+    value = DocumentPageLayout(number, 612, 792, "NATIVE", [
+        DocumentTextItem(text=text, x=x, y=y, width=90, height=11, block=number, line=index, confidence=0.95)
+        for index, (text, x, y) in enumerate(cells)
+    ])
+    normalize_document_layout([value])
+    return value
+
+
+class CharacterClassPipelineTests(unittest.TestCase):
+    def parse(self, pages: list[DocumentPageLayout]) -> tuple[dict, dict]:
+        candidate = ClassSectionDetector().detect(pages)[0]
+        return candidate, ClassSectionParser().parse_candidate(candidate)
+
+    def test_detects_class_and_structured_core_fields(self):
+        candidate, parsed = self.parse([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES)])
+        self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (10, 11))
+        self.assertEqual(parsed["name"], "WARDEN")
+        self.assertEqual(parsed["hitDie"], 10)
+        self.assertEqual(parsed["primaryAbilities"], ["Wisdom"])
+        self.assertEqual(parsed["savingThrowProficiencies"], ["Strength", "Wisdom"])
+        self.assertIn("Light armor", parsed["armorProficiencies"])
+
+    def test_progression_levels_pb_features_and_custom_column(self):
+        header = WARDEN_HEADER.split("Level Proficiency Bonus", 1)[0]
+        _candidate, parsed = self.parse([page(1, header), progression_page(2)])
+        self.assertEqual([row["level"] for row in parsed["progression"]], [1, 2, 3])
+        self.assertEqual([row["proficiencyBonus"] for row in parsed["progression"]], [2, 2, 2])
+        self.assertEqual(parsed["progression"][0]["featureNames"], ["Guardian's Mark"])
+        self.assertEqual(parsed["progression"][0]["progressionData"], {"Wards": "2"})
+        self.assertTrue(all("tableConfidence" in row for row in parsed["progression"]))
+
+    def test_feature_levels_multipage_and_provenance(self):
+        _candidate, parsed = self.parse([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES)])
+        feature = next(item for item in parsed["features"] if item["name"] == "Guardian's Mark")
+        self.assertEqual(feature["level"], 1)
+        self.assertEqual((feature["pageStart"], feature["pageEnd"]), (11, 11))
+
+    def test_integrated_subclass_and_features(self):
+        _candidate, parsed = self.parse([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES), page(12, STONE_SENTINEL)])
+        self.assertEqual(parsed["subclasses"][0]["name"], "PATH OF THE STONE SENTINEL")
+        self.assertEqual(parsed["subclasses"][0]["parentClassName"], "WARDEN")
+        self.assertEqual([item["level"] for item in parsed["subclasses"][0]["features"]], [3, 7])
+
+    def test_two_consecutive_classes_are_not_concatenated(self):
+        detected = ClassSectionDetector().detect([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES), page(12, BARD)])
+        self.assertEqual(len(detected), 2)
+        parsed = [ClassSectionParser().parse_candidate(candidate) for candidate in detected]
+        self.assertEqual([item["name"] for item in parsed], ["WARDEN", "BARD"])
+        self.assertEqual(detected[0]["sourcePageEnd"], 11)
+
+    def test_two_column_class_layout_preserves_features(self):
+        value = DocumentPageLayout(
+            1,
+            612,
+            792,
+            "NATIVE",
+            items(WARDEN_HEADER, 1, x=35, width=240)
+            + items(WARDEN_FEATURES, 2, x=330, width=240),
+        )
+        normalize_document_layout([value])
+        candidate = ClassSectionDetector().detect([value])[0]
+        parsed = ClassSectionParser().parse_candidate(candidate)
+        self.assertEqual(parsed["name"], "WARDEN")
+        self.assertIn("Earthen Step", [feature["name"] for feature in parsed["features"]])
+
+    def test_standalone_subclass_detects_parent(self):
+        candidate, parsed = self.parse([page(34, SUPPLEMENT)])
+        self.assertEqual(candidate["candidateKind"], "SUBCLASS")
+        self.assertEqual(parsed["parentClassName"], "Warden")
+        self.assertEqual(parsed["subclass"]["features"][0]["level"], 3)
+
+    def test_missing_progression_is_review_warning_not_fatal(self):
+        _candidate, parsed = self.parse([page(1, WARDEN_HEADER.replace("1 +2 Guardian's Mark 2\n2 +2 Earthen Step 2\n3 +2 Warden Path 3", ""))])
+        issues = validate_character_option(parsed)
+        self.assertIn("TABLE_NOT_FOUND", [issue["code"] for issue in issues])
+        self.assertFalse(any(issue["severity"] == "INVALID" and issue["field"] == "progression" for issue in issues))
+
+    def test_native_multipage_worker_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            document = root / "warden-native.pdf"
+            native_text_pdf(document, [WARDEN_HEADER, WARDEN_FEATURES, STONE_SENTINEL, BARD])
+            result = run(document, "native-classes", root / "output", "ENGLISH", 30, content_type="CHARACTER_CLASSES")
+            self.assertEqual(result["contentType"], "CHARACTER_CLASSES")
+            self.assertEqual(result["stats"]["nativePages"], 4)
+            self.assertEqual(result["stats"]["detectedClasses"], 2)
+            self.assertEqual([candidate["parsedData"]["name"] for candidate in result["candidates"]], ["WARDEN", "BARD"])
+
+
+class FeatPipelineTests(unittest.TestCase):
+    def test_detects_name_prerequisite_description(self):
+        candidate = FeatBlockDetector().detect([page(40, IRON_MEMORY)])[0]
+        parsed = FeatBlockParser().parse(candidate["rawText"])
+        self.assertEqual(parsed["name"], "IRON MEMORY")
+        self.assertEqual(parsed["prerequisiteText"], "Level 4+")
+        self.assertIn("perfectly recall", parsed["description"])
+
+    def test_rejects_feat_index(self):
+        listing = "FEATS\nName Prerequisite\nIron Memory Level 4+\nStone Reader Wisdom 13+"
+        self.assertEqual(FeatBlockDetector().detect([page(1, listing)]), [])
+
+    def test_detects_feat_without_prerequisite_conservatively(self):
+        candidate = FeatBlockDetector().detect([page(2, PATIENT_LISTENER)])[0]
+        parsed = FeatBlockParser().parse(candidate["rawText"])
+        self.assertEqual(parsed["name"], "PATIENT LISTENER")
+        self.assertIsNone(parsed["prerequisiteText"])
+        self.assertLess(candidate["detectionConfidence"], 1)
+
+    def test_multipage_and_false_continuation(self):
+        start = IRON_MEMORY.replace("last day.", "last")
+        detected = FeatBlockDetector().detect([page(40, start), page(41, "day, including each turn and landmark that you deliberately observed.")])
+        self.assertEqual(detected[0]["sourcePageEnd"], 41)
+        separate = FeatBlockDetector().detect([page(40, IRON_MEMORY), page(41, "STONE READER\nPrerequisite: Wisdom 13+\nYou listen to patient stone and remember the direction of nearby natural caverns.")])
+        self.assertEqual(len(separate), 2)
+
+    def test_ocr_candidate_keeps_method_and_fragments(self):
+        candidate = FeatBlockDetector().detect([page(40, IRON_MEMORY, "OCR")])[0]
+        self.assertEqual(candidate["extractionMethod"], "OCR")
+        self.assertTrue(all(fragment["pageNumber"] == 40 for fragment in candidate["sourceFragments"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

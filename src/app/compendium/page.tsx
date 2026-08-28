@@ -7,6 +7,27 @@ export const metadata = { title: "Compendium" };
 
 const sections = [
   {
+    href: "/compendium/classes",
+    label: "Classes",
+    description: "Class progression, features, proficiencies, and source provenance.",
+    icon: BookOpen,
+    countKey: "classes",
+  },
+  {
+    href: "/compendium/subclasses",
+    label: "Subclasses",
+    description: "Subclass features linked to their parent classes and supplements.",
+    icon: ScrollText,
+    countKey: "subclasses",
+  },
+  {
+    href: "/compendium/feats",
+    label: "Feats",
+    description: "Reviewed feats with prerequisite text and provenance.",
+    icon: ShieldCheck,
+    countKey: "feats",
+  },
+  {
     href: "/compendium/spells",
     label: "Spells",
     description: "Reviewed spells with structured levels, schools, and provenance.",
@@ -51,23 +72,46 @@ const sections = [
 ] as const;
 
 export default async function CompendiumPage() {
-  const [monsters, spells, magicItems, conditions, equipment, rules, privateDocuments] =
-    await Promise.all([
-      prisma.monster.count(),
-      prisma.spell.count(),
-      prisma.magicItem.count(),
-      prisma.condition.count({ where: { sourceType: "SRD_5_1" } }),
-      prisma.equipment.count({ where: { sourceType: "SRD_5_1" } }),
-      prisma.ruleArticle.count({ where: { sourceType: "SRD_5_1" } }),
-      prisma.sourceDocument.count({ where: { deletedAt: null } }),
-    ]);
-  const counts = { monsters, spells, magicItems, conditions, equipment, rules };
+  const [
+    monsters,
+    spells,
+    magicItems,
+    classes,
+    subclasses,
+    feats,
+    conditions,
+    equipment,
+    rules,
+    privateDocuments,
+  ] = await Promise.all([
+    prisma.monster.count(),
+    prisma.spell.count(),
+    prisma.magicItem.count(),
+    prisma.characterClass.count(),
+    prisma.subclass.count(),
+    prisma.feat.count(),
+    prisma.condition.count({ where: { sourceType: "SRD_5_1" } }),
+    prisma.equipment.count({ where: { sourceType: "SRD_5_1" } }),
+    prisma.ruleArticle.count({ where: { sourceType: "SRD_5_1" } }),
+    prisma.sourceDocument.count({ where: { deletedAt: null } }),
+  ]);
+  const counts = {
+    monsters,
+    spells,
+    magicItems,
+    classes,
+    subclasses,
+    feats,
+    conditions,
+    equipment,
+    rules,
+  };
   return (
     <>
       <PageHeader
         eyebrow="Compendium · Local knowledge"
         title="Compendium"
-        description="SRD references and reviewed monsters, spells, and magic items extracted locally from documents you provide."
+        description="SRD references and reviewed monsters, spells, magic items, classes, subclasses, and feats extracted locally from documents you provide."
       />
       <div className="grid grid-2">
         {sections.map((section) => {

@@ -8,6 +8,7 @@ from tools.pdf_import.ocr import OcrUnavailableError, TesseractOcrEngine
 from tools.pdf_import.process import run
 from tools.pdf_import.tests.fixture_factory import hybrid_pdf, scanned_pdf
 from tools.pdf_import.tests.test_typed_content_pipeline import EMBER_STEP, LANTERN
+from tools.pdf_import.tests.test_character_options_pipeline import IRON_MEMORY, WARDEN_HEADER, WARDEN_FEATURES
 
 
 class TesseractIntegrationTests(unittest.TestCase):
@@ -101,6 +102,27 @@ class TesseractIntegrationTests(unittest.TestCase):
             result = run(pdf, "ocr-item", root / "output", "ENGLISH", 45, content_type="MAGIC_ITEMS")
             self.assertEqual(result["stats"]["ocrPages"], 1)
             self.assertEqual(result["candidates"][0]["parsedData"]["rarity"], "RARE")
+
+    def test_integration_real_tesseract_scanned_class_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "warden.pdf"
+            scanned_pdf(pdf, text=WARDEN_HEADER + "\n" + WARDEN_FEATURES)
+            result = run(pdf, "ocr-class", root / "output", "ENGLISH", 45, content_type="CHARACTER_CLASSES")
+            self.assertEqual(result["stats"]["ocrPages"], 1)
+            parsed = result["candidates"][0]["parsedData"]
+            self.assertEqual((parsed["name"], parsed["hitDie"]), ("WARDEN", 10))
+            self.assertTrue(parsed["progression"])
+            self.assertIn("proficiencyBonus", parsed["progression"][0])
+
+    def test_integration_real_tesseract_scanned_feat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "iron-memory.pdf"
+            scanned_pdf(pdf, text=IRON_MEMORY)
+            result = run(pdf, "ocr-feat", root / "output", "ENGLISH", 45, content_type="FEATS")
+            self.assertEqual(result["stats"]["ocrPages"], 1)
+            self.assertEqual(result["candidates"][0]["parsedData"]["name"], "IRON MEMORY")
 
 
 if __name__ == "__main__":

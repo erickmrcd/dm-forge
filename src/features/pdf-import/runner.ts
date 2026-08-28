@@ -2,17 +2,40 @@ import { spawn } from "node:child_process";
 import { createWriteStream, readFileSync } from "node:fs";
 import { access, mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ImportJobStatus, Prisma } from "../../generated/prisma/client";
+import type { ImportJob, ImportJobStatus, Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../lib/prisma";
 import { reconcileStalePdfImportJobs } from "./job-control";
 import { ACTIVE_IMPORT_STATUSES, pdfImportMaxConcurrency } from "./job-policy";
 import { normalizedMonsterName } from "./monster-data";
-import { workerResultSchema } from "./schemas";
+import { workerResultSchema, type WorkerResult } from "./schemas";
 import { ensurePrivateStorage, jobStorageDirectory, resolvePrivatePath } from "./storage";
 
 const ACTIVE_STAGES = new Set<ImportJobStatus>(ACTIVE_IMPORT_STATUSES);
 const TERMINAL_STATUSES: ImportJobStatus[] = ["FAILED", "INTERRUPTED", "CANCELLED", "COMPLETED"];
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+function workerContentType(type: ImportJob["type"]) {
+  if (type === "SPELL_PDF") return "SPELLS" as const;
+  if (type === "MAGIC_ITEM_PDF") return "MAGIC_ITEMS" as const;
+  if (type === "CHARACTER_CLASS_PDF") return "CHARACTER_CLASSES" as const;
+  if (type === "FEAT_PDF") return "FEATS" as const;
+  return "MONSTERS" as const;
+}
+
+function candidateName(parsed: WorkerResult["candidates"][number]["parsedData"]): string {
+  if ("candidateKind" in parsed) {
+    return parsed.candidateKind === "CLASS" ? parsed.name : parsed.subclass.name;
+  }
+  return parsed.name;
+}
+
+function candidateParentName(
+  parsed: WorkerResult["candidates"][number]["parsedData"],
+): string | null {
+  return "candidateKind" in parsed && parsed.candidateKind === "SUBCLASS"
+    ? parsed.parentClassName
+    : null;
+}
 
 function positiveInteger(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -43,6 +66,11 @@ async function synchronizeProgress(jobId: string, progressPath: string): Promise
       ocrPages: integer("ocrPages"),
       failedPages: integer("failedPages"),
       detectedCandidates: integer("detectedCandidates"),
+      detectedClasses: integer("detectedClasses"),
+      detectedSubclasses: integer("detectedSubclasses"),
+      detectedFeatures: integer("detectedFeatures"),
+      progressionRows: integer("progressionRows"),
+      warningCount: integer("warningCount"),
       lastHeartbeatAt: new Date(),
     },
   });
@@ -64,6 +92,7 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
   });
   if (!job || job.status !== "QUEUED") return;
   if (!job.sourceDocument.sourceBook) throw new Error("The import document has no source book.");
+  const sourceRuleset = job.sourceDocument.sourceBook.ruleset;
 
   const documentPath = resolvePrivatePath(job.sourceDocument.storagePath);
   const outputDirectory = jobStorageDirectory(job.id);
@@ -112,11 +141,7 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     "--cancel-file",
     cancelPath,
     "--content-type",
-    job.type === "SPELL_PDF"
-      ? "SPELLS"
-      : job.type === "MAGIC_ITEM_PDF"
-        ? "MAGIC_ITEMS"
-        : "MONSTERS",
+    workerContentType(job.type),
   ];
   if (process.env.PDF_IMPORT_DEBUG?.toLowerCase() === "true") workerArguments.push("--debug");
   if (job.reuseExtraction && job.retryOfJobId) {
@@ -199,19 +224,14 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
 
   const result = workerResultSchema.parse(JSON.parse(await readFile(resultPath, "utf8")));
   if (result.jobId !== job.id) throw new Error("Worker result job identifier mismatch.");
-  const expectedContentType =
-    job.type === "SPELL_PDF"
-      ? "SPELLS"
-      : job.type === "MAGIC_ITEM_PDF"
-        ? "MAGIC_ITEMS"
-        : "MONSTERS";
+  const expectedContentType = workerContentType(job.type);
   if (result.contentType !== expectedContentType) {
     throw new Error("Worker result content type mismatch.");
   }
   const names = [
     ...new Set(
       result.candidates
-        .map((candidate) => normalizedMonsterName(candidate.parsedData.name))
+        .map((candidate) => normalizedMonsterName(candidateName(candidate.parsedData)))
         .filter(Boolean),
     ),
   ];
@@ -229,13 +249,37 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
             },
             select: { id: true, normalizedName: true },
           })
-        : await prisma.monster.findMany({
-            where: {
-              normalizedName: { in: names },
-              ruleset: job.sourceDocument.sourceBook.ruleset,
-            },
-            select: { id: true, normalizedName: true },
-          });
+        : job.type === "FEAT_PDF"
+          ? await prisma.feat.findMany({
+              where: {
+                normalizedName: { in: names },
+                ruleset: job.sourceDocument.sourceBook.ruleset,
+              },
+              select: { id: true, normalizedName: true },
+            })
+          : job.type === "CHARACTER_CLASS_PDF"
+            ? await prisma.characterClass.findMany({
+                where: {
+                  normalizedName: {
+                    in: [
+                      ...names,
+                      ...result.candidates
+                        .map((candidate) => candidateParentName(candidate.parsedData))
+                        .filter((name): name is string => Boolean(name))
+                        .map(normalizedMonsterName),
+                    ],
+                  },
+                  ruleset: job.sourceDocument.sourceBook.ruleset,
+                },
+                select: { id: true, normalizedName: true },
+              })
+            : await prisma.monster.findMany({
+                where: {
+                  normalizedName: { in: names },
+                  ruleset: job.sourceDocument.sourceBook.ruleset,
+                },
+                select: { id: true, normalizedName: true },
+              });
   const duplicateByName = new Map(
     duplicates.map((monster) => [monster.normalizedName, monster.id]),
   );
@@ -245,11 +289,17 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
       await transaction.spellImportCandidate.deleteMany({ where: { importJobId: job.id } });
     } else if (job.type === "MAGIC_ITEM_PDF") {
       await transaction.magicItemImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    } else if (job.type === "CHARACTER_CLASS_PDF") {
+      await transaction.classImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    } else if (job.type === "FEAT_PDF") {
+      await transaction.featImportCandidate.deleteMany({ where: { importJobId: job.id } });
     } else {
       await transaction.monsterImportCandidate.deleteMany({ where: { importJobId: job.id } });
     }
     for (const candidate of result.candidates) {
-      const duplicateId = duplicateByName.get(normalizedMonsterName(candidate.parsedData.name));
+      const duplicateId = duplicateByName.get(
+        normalizedMonsterName(candidateName(candidate.parsedData)),
+      );
       const data = {
         importJobId: job.id,
         sourcePageStart: candidate.sourcePageStart,
@@ -279,6 +329,64 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
       } else if (job.type === "MAGIC_ITEM_PDF") {
         await transaction.magicItemImportCandidate.create({
           data: { ...data, duplicateMagicItemId: duplicateId },
+        });
+      } else if (job.type === "FEAT_PDF") {
+        await transaction.featImportCandidate.create({
+          data: { ...data, duplicateFeatId: duplicateId },
+        });
+      } else if (job.type === "CHARACTER_CLASS_PDF") {
+        if (!("candidateKind" in candidate.parsedData)) {
+          throw new Error("Character-class job returned an incompatible candidate.");
+        }
+        const classData = candidate.parsedData;
+        const isClass = classData.candidateKind === "CLASS";
+        const parentName = candidateParentName(classData);
+        const parentMatches = parentName
+          ? duplicates.filter((item) => item.normalizedName === normalizedMonsterName(parentName))
+          : [];
+        const matchedParentClassId =
+          parentMatches.length === 1 ? parentMatches.at(0)?.id : undefined;
+        const subclassName =
+          classData.candidateKind === "SUBCLASS" ? classData.subclass.name : undefined;
+        const duplicateSubclass =
+          matchedParentClassId && subclassName
+            ? await transaction.subclass.findFirst({
+                where: {
+                  classId: matchedParentClassId,
+                  normalizedName: normalizedMonsterName(subclassName),
+                  ruleset: sourceRuleset,
+                },
+                select: { id: true },
+              })
+            : null;
+        const relationshipWarnings =
+          !isClass && parentMatches.length !== 1
+            ? [
+                {
+                  severity: "WARNING",
+                  field: "parentClassName",
+                  code: parentMatches.length ? "AMBIGUOUS_PARENT" : "PARENT_NOT_FOUND",
+                  message: parentMatches.length
+                    ? "More than one parent class matches; select the parent during review."
+                    : "The parent class was not found; select it during review.",
+                },
+              ]
+            : [];
+        await transaction.classImportCandidate.create({
+          data: {
+            ...data,
+            candidateKind: classData.candidateKind,
+            status:
+              data.status === "FAILED"
+                ? "FAILED"
+                : duplicateId || duplicateSubclass || relationshipWarnings.length
+                  ? "NEEDS_REVIEW"
+                  : data.status,
+            warnings: [...candidate.warnings, ...relationshipWarnings],
+            duplicateClassId: isClass ? duplicateId : undefined,
+            duplicateSubclassId: duplicateSubclass?.id,
+            matchedParentClassId,
+          },
         });
       } else {
         await transaction.monsterImportCandidate.create({

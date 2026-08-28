@@ -20,7 +20,7 @@ export default async function SearchPage({
       <PageHeader
         eyebrow="Tools"
         title="Search"
-        description="Find campaigns, creations, monsters, spells, magic items, conditions, equipment, and rules."
+        description="Find campaigns, creations, monsters, spells, magic items, classes, subclasses, feats, conditions, equipment, and rules."
       />
       <form className="search-form" method="get">
         <input
@@ -28,7 +28,7 @@ export default async function SearchPage({
           type="search"
           name="q"
           defaultValue={query}
-          placeholder="Search campaigns, scenes, monsters…"
+          placeholder="Search campaigns, classes, feats…"
           autoFocus
         />
         <button className="button button-primary" type="submit">

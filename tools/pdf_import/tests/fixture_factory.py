@@ -96,6 +96,24 @@ def hybrid_pdf(path: Path) -> None:
     document.close()
 
 
+def native_text_pdf(path: Path, pages: list[str], two_columns: bool = False) -> None:
+    """Create compact, wholly fictional native-text fixtures at test runtime."""
+    import pymupdf
+
+    document = pymupdf.open()
+    for text in pages:
+        page = document.new_page(width=612, height=792)
+        if two_columns:
+            sections = text.split("\n---COLUMN---\n", 1)
+            page.insert_textbox(pymupdf.Rect(35, 40, 290, 750), sections[0], fontsize=10)
+            if len(sections) > 1:
+                page.insert_textbox(pymupdf.Rect(320, 40, 575, 750), sections[1], fontsize=10)
+        else:
+            page.insert_textbox(pymupdf.Rect(40, 40, 570, 750), text, fontsize=10)
+    document.save(path)
+    document.close()
+
+
 if __name__ == "__main__":
     import argparse
 

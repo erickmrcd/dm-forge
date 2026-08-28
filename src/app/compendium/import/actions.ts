@@ -16,6 +16,16 @@ import { candidateMagicItemSchema, candidateSpellSchema } from "@/features/pdf-i
 import { candidateSpellFromFormData } from "@/features/pdf-import/spell-data";
 import { candidateMagicItemFromFormData } from "@/features/pdf-import/magic-item-data";
 import {
+  candidateClassFromFormData,
+  candidateFeatFromFormData,
+} from "@/features/pdf-import/character-option-data";
+import {
+  importClassCandidate,
+  importFeatCandidate,
+  importHighConfidenceFeats,
+} from "@/features/pdf-import/character-option-importer";
+import { candidateClassSchema, candidateFeatSchema } from "@/features/pdf-import/schemas";
+import {
   importHighConfidenceContentCandidates,
   importMagicItemCandidate,
   importSpellCandidate,
@@ -39,15 +49,21 @@ const uploadSchema = z.object({
   publisher: z.string().trim().max(160).optional(),
   ruleset: z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]),
   language: z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]),
-  contentType: z.enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS"]),
+  contentType: z.enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS"]),
 });
 
-function importJobType(value: "MONSTERS" | "SPELLS" | "MAGIC_ITEMS") {
+type ContentType = z.infer<typeof uploadSchema>["contentType"];
+
+function importJobType(value: ContentType) {
   return value === "SPELLS"
     ? ("SPELL_PDF" as const)
     : value === "MAGIC_ITEMS"
       ? ("MAGIC_ITEM_PDF" as const)
-      : ("MONSTER_PDF" as const);
+      : value === "CHARACTER_CLASSES"
+        ? ("CHARACTER_CLASS_PDF" as const)
+        : value === "FEATS"
+          ? ("FEAT_PDF" as const)
+          : ("MONSTER_PDF" as const);
 }
 
 function actionError(error: unknown): string {
@@ -163,8 +179,12 @@ export async function reprocessDocumentAction(
   const reuseExtraction = formData?.get("mode") === "REUSE_EXTRACTION";
   const requestedType = formData?.get("contentType");
   const type =
-    requestedType === "SPELLS" || requestedType === "MAGIC_ITEMS" || requestedType === "MONSTERS"
-      ? importJobType(requestedType)
+    requestedType === "SPELLS" ||
+    requestedType === "MAGIC_ITEMS" ||
+    requestedType === "MONSTERS" ||
+    requestedType === "CHARACTER_CLASSES" ||
+    requestedType === "FEATS"
+      ? importJobType(requestedType as ContentType)
       : (previousJob?.type ?? "MONSTER_PDF");
   const job = await prisma.importJob.create({
     data: {
@@ -226,6 +246,46 @@ export async function approveContentCandidateAction(
         `/compendium/import/jobs/${candidate.importJobId}/review?notice=Candidate+imported.`,
       );
     }
+    if (contentType === "CHARACTER_CLASSES") {
+      const candidate = await prisma.classImportCandidate.findUnique({
+        where: { id: candidateId },
+      });
+      if (!candidate) throw new Error("Class candidate not found.");
+      if ((candidate.duplicateClassId || candidate.duplicateSubclassId) && !resolution)
+        throw new Error("Choose a duplicate resolution.");
+      const data = candidateClassFromFormData(
+        formData,
+        candidateClassSchema.parse(candidate.parsedData),
+      );
+      const selectedParent = formData.get("parentClassId");
+      await importClassCandidate(
+        prisma,
+        candidate.id,
+        data,
+        resolution ?? "KEEP_SEPARATE",
+        typeof selectedParent === "string" && selectedParent ? selectedParent : undefined,
+      );
+      revalidatePath("/compendium/classes");
+      revalidatePath("/compendium/subclasses");
+      redirect(
+        `/compendium/import/jobs/${candidate.importJobId}/review?notice=Class+candidate+imported.`,
+      );
+    }
+    if (contentType === "FEATS") {
+      const candidate = await prisma.featImportCandidate.findUnique({ where: { id: candidateId } });
+      if (!candidate) throw new Error("Feat candidate not found.");
+      if (candidate.duplicateFeatId && !resolution)
+        throw new Error("Choose a duplicate resolution.");
+      const data = candidateFeatFromFormData(
+        formData,
+        candidateFeatSchema.parse(candidate.parsedData),
+      );
+      await importFeatCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      revalidatePath("/compendium/feats");
+      redirect(
+        `/compendium/import/jobs/${candidate.importJobId}/review?notice=Feat+candidate+imported.`,
+      );
+    }
     throw new Error("Unsupported candidate content type.");
   } catch (error) {
     if (typeof error === "object" && error !== null && "digest" in error) throw error;
@@ -242,12 +302,29 @@ export async function rejectContentCandidateAction(candidateId: string, formData
       await importSpellCandidate(prisma, candidateId, undefined, "SKIP");
     else if (contentType === "MAGIC_ITEMS")
       await importMagicItemCandidate(prisma, candidateId, undefined, "SKIP");
+    else if (contentType === "CHARACTER_CLASSES")
+      await importClassCandidate(prisma, candidateId, undefined, "SKIP");
+    else if (contentType === "FEATS")
+      await importFeatCandidate(prisma, candidateId, undefined, "SKIP");
     else throw new Error("Unsupported candidate content type.");
   } catch (error) {
     redirect(reviewErrorHref(jobId, candidateId, error));
   }
   revalidatePath(`/compendium/import/jobs/${jobId}`);
   redirect(`/compendium/import/jobs/${jobId}/review?notice=Candidate+rejected.`);
+}
+
+export async function importHighConfidenceFeatAction(jobId: string) {
+  try {
+    const count = await importHighConfidenceFeats(prisma, jobId);
+    revalidatePath("/compendium/feats");
+    redirect(
+      `/compendium/import/jobs/${jobId}/review?notice=${count}+high-confidence+feat(s)+imported.`,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Bulk feat import failed.";
+    redirect(`/compendium/import/jobs/${jobId}/review?error=${encodeURIComponent(message)}`);
+  }
 }
 
 export async function importHighConfidenceContentAction(

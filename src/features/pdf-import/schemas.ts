@@ -122,6 +122,68 @@ export const candidateMagicItemSchema = z
   })
   .strict();
 
+export const candidateFeatureSchema = z.object({
+  name: z.string(),
+  level: z.number().int().min(1).max(20).nullable(),
+  description: z.string(),
+  order: z.number().int().nonnegative(),
+  pageStart: z.number().int().positive().nullable(),
+  pageEnd: z.number().int().positive().nullable(),
+});
+
+export const candidateSubclassDataSchema = z.object({
+  name: z.string(),
+  description: nullableString,
+  parentClassName: nullableString,
+  features: z.array(candidateFeatureSchema),
+  pageStart: z.number().int().positive(),
+  pageEnd: z.number().int().positive(),
+});
+
+export const candidateClassSchema = z.discriminatedUnion("candidateKind", [
+  z.object({
+    candidateKind: z.literal("CLASS"),
+    name: z.string(),
+    description: nullableString,
+    hitDie: z.number().int().nullable(),
+    hitDieSourceText: nullableString,
+    primaryAbilities: z.array(z.string()),
+    savingThrowProficiencies: z.array(z.string()),
+    armorProficiencies: z.array(z.string()),
+    weaponProficiencies: z.array(z.string()),
+    toolProficiencies: z.array(z.string()),
+    skillChoices: z.record(z.string(), z.unknown()),
+    startingEquipment: z.array(z.unknown()),
+    startingGold: nullableString,
+    progression: z.array(
+      z.object({
+        level: z.number().int().min(1).max(20),
+        proficiencyBonus: nullableInteger,
+        featureNames: z.array(z.string()),
+        progressionData: z.record(z.string(), z.unknown()),
+        sourcePage: nullableInteger,
+        tableConfidence: z.number().min(0).max(1),
+      }),
+    ),
+    features: z.array(candidateFeatureSchema),
+    subclasses: z.array(candidateSubclassDataSchema),
+  }),
+  z.object({
+    candidateKind: z.literal("SUBCLASS"),
+    parentClassName: nullableString,
+    subclass: candidateSubclassDataSchema,
+  }),
+]);
+
+export const candidateFeatSchema = z
+  .object({
+    name: z.string(),
+    prerequisiteText: nullableString,
+    repeatable: z.boolean().nullable(),
+    description: z.string(),
+  })
+  .strict();
+
 const issueSchema = z.object({
   severity: z.enum(["INVALID", "WARNING"]),
   field: z.string(),
@@ -164,6 +226,7 @@ const sourceFragmentSchema = z.object({
 });
 
 export const workerCandidateSchema = z.object({
+  candidateKind: z.enum(["CLASS", "SUBCLASS"]).optional(),
   sourcePageStart: z.number().int().positive(),
   sourcePageEnd: z.number().int().positive(),
   extractionMethod: z.enum(["NATIVE", "OCR", "HYBRID"]),
@@ -171,7 +234,13 @@ export const workerCandidateSchema = z.object({
   sourceFragments: z.array(sourceFragmentSchema),
   detectionConfidence: z.number().min(0).max(1),
   ocrConfidence: z.number().min(0).max(1).nullable(),
-  parsedData: z.union([candidateMonsterSchema, candidateSpellSchema, candidateMagicItemSchema]),
+  parsedData: z.union([
+    candidateMonsterSchema,
+    candidateSpellSchema,
+    candidateMagicItemSchema,
+    candidateClassSchema,
+    candidateFeatSchema,
+  ]),
   fieldConfidence: z.record(z.string(), z.number().min(0).max(1)),
   confidence: z.number().min(0).max(1),
   confidenceLevel: z.enum(["HIGH", "MEDIUM", "LOW"]),
@@ -202,12 +271,19 @@ const workerStatsSchema = z.object({
   validCandidates: z.number().int().nonnegative(),
   reviewCandidates: z.number().int().nonnegative(),
   failedCandidates: z.number().int().nonnegative(),
+  detectedClasses: z.number().int().nonnegative().default(0),
+  detectedSubclasses: z.number().int().nonnegative().default(0),
+  detectedFeatures: z.number().int().nonnegative().default(0),
+  progressionRows: z.number().int().nonnegative().default(0),
+  warningCount: z.number().int().nonnegative().default(0),
 });
 
 export const workerResultSchema = z.object({
   schemaVersion: z.literal(1),
   jobId: z.string().min(1),
-  contentType: z.enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS"]).default("MONSTERS"),
+  contentType: z
+    .enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS"])
+    .default("MONSTERS"),
   extractorVersion: z.string(),
   parserVersion: z.string(),
   ocrEngine: z.string(),
@@ -221,4 +297,6 @@ export const workerResultSchema = z.object({
 export type CandidateMonsterData = z.infer<typeof candidateMonsterSchema>;
 export type CandidateSpellData = z.infer<typeof candidateSpellSchema>;
 export type CandidateMagicItemData = z.infer<typeof candidateMagicItemSchema>;
+export type CandidateClassData = z.infer<typeof candidateClassSchema>;
+export type CandidateFeatData = z.infer<typeof candidateFeatSchema>;
 export type WorkerResult = z.infer<typeof workerResultSchema>;
