@@ -2,6 +2,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizedMonsterName, validateCandidate } from "../src/features/pdf-import/monster-data";
 import { resolvePathInsideRoot } from "../src/features/pdf-import/private-path";
+import { pdfImportMaxConcurrency } from "../src/features/pdf-import/job-policy";
 import type { CandidateMonsterData } from "../src/features/pdf-import/schemas";
 
 const candidate: CandidateMonsterData = {
@@ -79,5 +80,15 @@ describe("PDF import domain helpers", () => {
     expect(resolvePathInsideRoot(root, "documents/example.pdf")).toBe(
       path.join(root, "documents", "example.pdf"),
     );
+  });
+
+  it("limits heavy PDF work to one concurrent job by default", () => {
+    const previous = process.env.PDF_IMPORT_MAX_CONCURRENCY;
+    delete process.env.PDF_IMPORT_MAX_CONCURRENCY;
+    expect(pdfImportMaxConcurrency()).toBe(1);
+    process.env.PDF_IMPORT_MAX_CONCURRENCY = "2";
+    expect(pdfImportMaxConcurrency()).toBe(2);
+    if (previous === undefined) delete process.env.PDF_IMPORT_MAX_CONCURRENCY;
+    else process.env.PDF_IMPORT_MAX_CONCURRENCY = previous;
   });
 });

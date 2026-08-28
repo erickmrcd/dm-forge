@@ -5,16 +5,18 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.pdf_import import EXTRACTOR_VERSION, PARSER_VERSION
-from tools.pdf_import.extraction import extract_document
+from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
+from tools.pdf_import.extraction import JobCancelledError, extract_document
 from tools.pdf_import.layout import normalize_document_layout
 from tools.pdf_import.monsters import MonsterBlockDetector, MonsterStatBlockParser, score_candidate, validate_monster
-from tools.pdf_import.ocr import OcrUnavailableError, TesseractOcrEngine
+from tools.pdf_import.ocr import ImagePreprocessor, OcrUnavailableError, TesseractOcrEngine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("dm_forge.pdf_import")
@@ -28,25 +30,106 @@ def _atomic_json(path: Path, value: dict) -> None:
 
 
 def check_environment() -> int:
-    report: dict = {"python": sys.version.split()[0], "pymupdf": None, "tesseract": None, "languages": []}
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    checks: list[tuple[str, bool, str]] = []
+    checks.append(("Python", sys.version_info >= (3, 11), sys.version.split()[0]))
     try:
         import pymupdf
 
-        report["pymupdf"] = getattr(pymupdf, "VersionBind", "available")
+        checks.append(("PyMuPDF", True, str(getattr(pymupdf, "VersionBind", "available"))))
     except ImportError:
-        report["pymupdfError"] = "PyMuPDF is not installed."
+        checks.append(
+            (
+                "PyMuPDF",
+                False,
+                "missing — run: python -m pip install -r tools/pdf_import/requirements.txt",
+            )
+        )
+
+    try:
+        versions = ImagePreprocessor.dependency_versions()
+        checks.append(("Pillow", True, versions["pillow"]))
+        checks.append(("OpenCV", True, versions["opencv"]))
+    except RuntimeError as error:
+        checks.append(("Image preprocessing", False, str(error)))
 
     engine = TesseractOcrEngine()
     try:
-        report["tesseract"] = engine.version()
-        report["languages"] = engine.installed_languages()
+        checks.append(("Tesseract", True, str(engine.version())))
+        languages = engine.installed_languages()
+        checks.extend(
+            [
+                ("English OCR", "eng" in languages, "eng" if "eng" in languages else "missing eng traineddata"),
+                ("Spanish OCR", "spa" in languages, "spa" if "spa" in languages else "missing spa traineddata"),
+                ("Orientation data", "osd" in languages, "osd" if "osd" in languages else "missing osd traineddata"),
+            ]
+        )
     except OcrUnavailableError as error:
-        report["ocrError"] = str(error)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report["pymupdf"] else 1
+        checks.append(("Tesseract", False, str(error)))
+
+    storage = Path(os.environ.get("PRIVATE_STORAGE_PATH", "storage/private"))
+    if not storage.is_absolute():
+        storage = Path.cwd() / storage
+    try:
+        storage.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(prefix="dm-forge-check-", dir=storage, delete=True):
+            pass
+        checks.append(("Private storage", True, str(storage.resolve())))
+    except OSError as error:
+        checks.append(("Private storage", False, f"not writable: {error}"))
+
+    print("DM Forge PDF Environment\n")
+    for name, available, detail in checks:
+        print(f"{name:<20} {'✓' if available else '✗'} {detail}")
+    ready = all(available for _name, available, _detail in checks)
+    print("\nPDF import environment ready." if ready else "\nPDF import environment is incomplete.")
+    return 0 if ready else 1
 
 
-def run(document: Path, job_id: str, output_directory: Path, language: str, timeout: int) -> dict:
+def _load_reusable_pages(result_path: Path) -> list[DocumentPageLayout]:
+    value = json.loads(result_path.read_text(encoding="utf-8"))
+    pages: list[DocumentPageLayout] = []
+    for page in value.get("pages", []):
+        pages.append(
+            DocumentPageLayout(
+                page_number=int(page["pageNumber"]),
+                width=float(page["width"]),
+                height=float(page["height"]),
+                extraction_method=page["extractionMethod"],
+                items=[
+                    DocumentTextItem(
+                        text=item["text"],
+                        x=float(item["x"]),
+                        y=float(item["y"]),
+                        width=float(item["width"]),
+                        height=float(item["height"]),
+                        confidence=item.get("confidence"),
+                        block=item.get("block"),
+                        line=item.get("line"),
+                    )
+                    for item in page.get("items", [])
+                ],
+                error=page.get("error"),
+                regions=page.get("regions", []),
+                extraction_metadata=page.get("extractionMetadata", {}),
+            )
+        )
+    if not pages:
+        raise ValueError("The selected prior result does not contain reusable page extraction.")
+    return pages
+
+
+def run(
+    document: Path,
+    job_id: str,
+    output_directory: Path,
+    language: str,
+    timeout: int,
+    debug: bool = False,
+    cancel_file: Path | None = None,
+    reuse_result: Path | None = None,
+) -> dict:
     progress_path = output_directory / "progress.json"
     result_path = output_directory / "result.json"
     pages_directory = output_directory / "pages"
@@ -56,14 +139,28 @@ def run(document: Path, job_id: str, output_directory: Path, language: str, time
 
     progress({"stage": "ANALYZING", "processedPages": 0})
     engine = TesseractOcrEngine()
-    pages = extract_document(
-        document_path=document,
-        pages_directory=pages_directory,
-        language=language,
-        ocr_engine=engine,
-        timeout_seconds=timeout,
-        progress=progress,
-    )
+    if reuse_result:
+        pages = _load_reusable_pages(reuse_result)
+        progress(
+            {
+                "stage": "DETECTING",
+                "totalPages": len(pages),
+                "processedPages": len(pages),
+                "currentPage": len(pages),
+                "reusedExtraction": True,
+            }
+        )
+    else:
+        pages = extract_document(
+            document_path=document,
+            pages_directory=pages_directory,
+            language=language,
+            ocr_engine=engine,
+            timeout_seconds=timeout,
+            progress=progress,
+            debug_directory=output_directory / "debug" if debug else None,
+            cancelled=(lambda: bool(cancel_file and cancel_file.exists())),
+        )
     progress(
         {
             "stage": "DETECTING",
@@ -76,6 +173,25 @@ def run(document: Path, job_id: str, output_directory: Path, language: str, time
     )
     normalize_document_layout(pages)
     detected = MonsterBlockDetector().detect(pages)
+    if debug:
+        _atomic_json(
+            output_directory / "debug" / "detected-regions.json",
+            {
+                "jobId": job_id,
+                "pages": [
+                    {"pageNumber": page.page_number, "regions": page.regions} for page in pages
+                ],
+                "candidates": [
+                    {
+                        "sourcePageStart": item["sourcePageStart"],
+                        "sourcePageEnd": item["sourcePageEnd"],
+                        "region": item["region"],
+                        "continuationConfidence": item["continuationConfidence"],
+                    }
+                    for item in detected
+                ],
+            },
+        )
     progress(
         {
             "stage": "PARSING",
@@ -101,6 +217,25 @@ def run(document: Path, job_id: str, output_directory: Path, language: str, time
             )
             errors = [item for item in issues if item["severity"] == "INVALID"]
             warnings = [item for item in issues if item["severity"] == "WARNING"]
+            if detected_candidate.get("layoutAmbiguous"):
+                warnings.append(
+                    {
+                        "severity": "WARNING",
+                        "field": "layout",
+                        "code": "AMBIGUOUS_LAYOUT",
+                        "message": "The page segmentation is ambiguous and should be reviewed.",
+                    }
+                )
+            possible = detected_candidate.get("possibleContinuation")
+            if possible:
+                warnings.append(
+                    {
+                        "severity": "WARNING",
+                        "field": "sourcePages",
+                        "code": "POSSIBLE_CONTINUATION",
+                        "message": f"Possible continuation on page {possible['pageNumber']} ({round(possible['confidence'] * 100)}% confidence); it was not joined automatically.",
+                    }
+                )
             candidates.append(
                 {
                     **detected_candidate,
@@ -108,7 +243,12 @@ def run(document: Path, job_id: str, output_directory: Path, language: str, time
                     "fieldConfidence": confidence["fields"],
                     "confidence": confidence["overall"],
                     "confidenceLevel": confidence["level"],
-                    "status": "NEEDS_REVIEW" if errors or warnings or confidence["level"] == "LOW" else "PARSED",
+                    "status": "NEEDS_REVIEW"
+                    if errors
+                    or warnings
+                    or confidence["level"] == "LOW"
+                    or detected_candidate.get("forceReview")
+                    else "PARSED",
                     "validationErrors": errors,
                     "warnings": warnings,
                 }
@@ -195,13 +335,28 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--language", default="AUTO", choices=("AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"))
     parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--cancel-file", type=Path)
+    parser.add_argument("--reuse-result", type=Path)
     arguments = parser.parse_args()
     if arguments.check:
         return check_environment()
     if not arguments.document or not arguments.job or not arguments.output:
         parser.error("--document, --job, and --output are required unless --check is used")
     try:
-        run(arguments.document.resolve(), arguments.job, arguments.output.resolve(), arguments.language, arguments.timeout)
+        run(
+            arguments.document.resolve(),
+            arguments.job,
+            arguments.output.resolve(),
+            arguments.language,
+            arguments.timeout,
+            arguments.debug,
+            arguments.cancel_file.resolve() if arguments.cancel_file else None,
+            arguments.reuse_result.resolve() if arguments.reuse_result else None,
+        )
+    except JobCancelledError:
+        logger.info("job=%s stage=cancelled", arguments.job)
+        return 2
     except Exception as error:
         logger.exception("job=%s stage=failed error=%s", arguments.job, type(error).__name__)
         _atomic_json(

@@ -19,7 +19,7 @@ function AnalyzeButton() {
 export function UploadForm() {
   const [state, action] = useActionState(createPdfImportAction, initialState);
   return (
-    <form action={action} className="card form-card" encType="multipart/form-data">
+    <form action={action} className="card form-card">
       {state.error ? (
         <p className="form-error">
           {state.error}{" "}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FileClock } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
 import { prisma } from "@/lib/prisma";
 import { UploadForm } from "./upload-form";
 
@@ -16,6 +17,7 @@ export default async function PdfImportPage({
   searchParams: Promise<{ error?: string; notice?: string }>;
 }) {
   const { error, notice } = await searchParams;
+  await reconcileStalePdfImportJobs();
   const jobs = await prisma.importJob.findMany({
     include: { sourceDocument: { include: { sourceBook: true } } },
     orderBy: { createdAt: "desc" },

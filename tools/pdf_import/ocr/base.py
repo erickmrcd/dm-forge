@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from tools.pdf_import.contracts import DocumentTextItem
+from tools.pdf_import.contracts import OcrPageResult
 
 
 class OcrUnavailableError(RuntimeError):
@@ -41,5 +41,6 @@ class OcrEngine(ABC):
         page_width: float,
         page_height: float,
         timeout_seconds: int,
-    ) -> list[DocumentTextItem]:
+        debug_directory: Path | None = None,
+    ) -> OcrPageResult:
         raise NotImplementedError

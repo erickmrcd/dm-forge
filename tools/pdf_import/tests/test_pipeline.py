@@ -6,7 +6,7 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 
-from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
+from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem, OcrPageResult
 from tools.pdf_import.extraction import extract_document
 from tools.pdf_import.layout import normalize_document_layout
 from tools.pdf_import.monsters import (
@@ -17,6 +17,9 @@ from tools.pdf_import.monsters import (
 )
 from tools.pdf_import.monsters.validator import validate_dice_expression
 from tools.pdf_import.ocr import OcrEngine
+from tools.pdf_import.ocr.preprocessing import PreprocessedImage
+from tools.pdf_import.ocr.tesseract import TesseractOcrEngine
+from tools.pdf_import.ocr.tesseract import score_ocr_items, select_initial_psm
 from tools.pdf_import.process import run
 
 
@@ -61,6 +64,27 @@ Acciones
 Garra. Ataque de arma cuerpo a cuerpo: +4 al ataque. Impacto: 7 de daño cortante.
 """
 
+MULTIPAGE_START = """EMBER VAULT TYRANT
+Huge dragon, lawful evil
+Armor Class 19 (natural armor)
+Hit Points 225 (18d12 + 108)
+Speed 40 ft., fly 80 ft.
+STR 25 DEX 10 CON 23 INT 16 WIS 15 CHA 19
+Senses blindsight 60 ft., passive Perception 12
+Languages Common, Draconic
+Challenge 17 (18000 XP)
+Vault Sentinel. The tyrant can see through smoke.
+Actions
+Multiattack. The tyrant makes three attacks.
+Bite. Melee Weapon Attack: +13 to hit. Hit: 18 piercing damage.
+"""
+
+MULTIPAGE_END = """Tail. Melee Weapon Attack: +13 to hit. Hit: 16 bludgeoning damage.
+Frightful Presence. Each chosen creature must succeed on a DC 18 Wisdom saving throw.
+Legendary Actions
+Wing Beat. The tyrant beats its wings and moves up to half its flying speed.
+"""
+
 
 class FakeOcrEngine(OcrEngine):
     name = "Fake fixture OCR"
@@ -88,10 +112,14 @@ class FakeOcrEngine(OcrEngine):
         page_width: float,
         page_height: float,
         timeout_seconds: int,
-    ) -> list[DocumentTextItem]:
-        del image_path, requested_language, page_width, page_height, timeout_seconds
+        debug_directory: Path | None = None,
+    ) -> OcrPageResult:
+        del image_path, requested_language, page_width, page_height, timeout_seconds, debug_directory
         self.calls += 1
-        return text_items(self.text, confidence=0.94)
+        return OcrPageResult(
+            text_items(self.text, confidence=0.94),
+            {"psm": 4, "ocrLanguage": "eng", "ocrConfidence": 0.94},
+        )
 
 
 def text_items(text: str, x: float = 40, block: int = 0, confidence: float | None = None):
@@ -160,7 +188,8 @@ class ExtractionTests(unittest.TestCase):
             pages = extract_document(pdf, root / "pages", "ENGLISH", engine, 10)
             self.assertEqual([page.extraction_method for page in pages], ["OCR"])
             self.assertEqual(engine.calls, 1)
-            self.assertTrue((root / "pages" / "page-00001.png").exists())
+            self.assertFalse((root / "pages" / "page-00001.png").exists())
+            self.assertEqual(pages[0].extraction_metadata["psm"], 4)
 
     def test_hybrid_pdf_selects_extraction_per_page(self):
         import pymupdf
@@ -226,12 +255,74 @@ class LayoutDetectionParsingTests(unittest.TestCase):
         candidates = MonsterBlockDetector().detect([page])
         self.assertEqual({item["rawText"].splitlines()[0] for item in candidates}, {"ASH CAVERN STALKER", "GLASS MARSH HERON"})
 
+    def test_repeated_headers_are_preserved_with_low_relevance(self):
+        pages = []
+        for page_number in range(1, 4):
+            header = DocumentTextItem(
+                text=f"Ember Bestiary {page_number}",
+                x=40,
+                y=10,
+                width=150,
+                height=12,
+                block=99,
+                line=0,
+            )
+            body = text_items(ASH_CAVERN_STALKER, block=page_number)
+            for item in body:
+                item.y += 80
+            pages.append(DocumentPageLayout(page_number, 612, 792, "NATIVE", [header, *body]))
+        normalize_document_layout(pages)
+        repeated = pages[0].regions[0]
+        self.assertEqual(repeated["role"], "HEADER")
+        self.assertEqual(repeated["relevance"], "LOW")
+        self.assertIn("Ember Bestiary", repeated["text"])
+        self.assertEqual(len(MonsterBlockDetector().detect(pages)), 3)
+
     def test_two_statblocks_in_one_region_are_detected(self):
         combined = ASH_CAVERN_STALKER + "\n" + GLASS_MARSH_HERON
         page = DocumentPageLayout(1, 612, 1100, "NATIVE", text_items(combined))
         normalize_document_layout([page])
         candidates = MonsterBlockDetector().detect([page])
         self.assertEqual(len(candidates), 2)
+
+    def test_multipage_statblock_preserves_fragments_and_sections(self):
+        pages = [
+            DocumentPageLayout(1, 612, 792, "NATIVE", text_items(MULTIPAGE_START)),
+            DocumentPageLayout(2, 612, 792, "NATIVE", text_items(MULTIPAGE_END)),
+        ]
+        normalize_document_layout(pages)
+        candidates = MonsterBlockDetector().detect(pages)
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (1, 2))
+        self.assertEqual(
+            {fragment["pageNumber"] for fragment in candidate["sourceFragments"]}, {1, 2}
+        )
+        parsed = MonsterStatBlockParser().parse(candidate["rawText"])
+        self.assertEqual(parsed["actions"][-1]["name"], "Frightful Presence")
+        self.assertEqual(parsed["legendaryActions"][0]["name"], "Wing Beat")
+
+    def test_new_monster_on_next_page_is_not_joined(self):
+        pages = [
+            DocumentPageLayout(1, 612, 792, "NATIVE", text_items(ASH_CAVERN_STALKER)),
+            DocumentPageLayout(2, 612, 792, "NATIVE", text_items(GLASS_MARSH_HERON)),
+        ]
+        normalize_document_layout(pages)
+        candidates = MonsterBlockDetector().detect(pages)
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual([candidate["sourcePageEnd"] for candidate in candidates], [1, 2])
+
+    def test_uncertain_continuation_is_not_joined_and_forces_review(self):
+        trailing = "A broken paragraph continues here without a recognizable section heading."
+        pages = [
+            DocumentPageLayout(1, 612, 792, "NATIVE", text_items(MULTIPAGE_START)),
+            DocumentPageLayout(2, 612, 792, "NATIVE", text_items(trailing)),
+        ]
+        normalize_document_layout(pages)
+        candidate = MonsterBlockDetector().detect(pages)[0]
+        self.assertEqual(candidate["sourcePageEnd"], 1)
+        self.assertTrue(candidate["forceReview"])
+        self.assertEqual(candidate["possibleContinuation"]["pageNumber"], 2)
 
     def test_cr_fractions_and_dice_validation(self):
         parser = MonsterStatBlockParser()
@@ -262,6 +353,41 @@ class LayoutDetectionParsingTests(unittest.TestCase):
             self.assertEqual(result["stats"]["nativePages"], 1)
             self.assertEqual(result["stats"]["ocrPages"], 0)
             self.assertEqual(len(result["candidates"]), 1)
+
+    def test_psm_selection_and_quality_favor_structured_statblock_text(self):
+        self.assertEqual(select_initial_psm("MULTI_COLUMN"), 3)
+        self.assertEqual(select_initial_psm("SINGLE_COLUMN"), 4)
+        self.assertEqual(select_initial_psm("DENSE_BLOCK"), 6)
+        self.assertEqual(select_initial_psm("SPARSE"), 11)
+        structured = text_items(ASH_CAVERN_STALKER, confidence=0.92)
+        noise = text_items("ornament page caption", confidence=0.92)
+        self.assertGreater(score_ocr_items(structured), score_ocr_items(noise))
+
+    def test_low_quality_initial_psm_selects_better_fallback(self):
+        class FixturePreprocessor:
+            def preprocess(self, image_path: Path):
+                return PreprocessedImage(image_path, 0, 0, "SINGLE_COLUMN")
+
+        class ControlledEngine(TesseractOcrEngine):
+            def resolve_language(self, requested: str) -> str:
+                return "eng"
+
+            def version(self) -> str:
+                return "fixture"
+
+            def _attempt(self, image_path, language, psm, page_width, page_height, timeout_seconds):
+                del image_path, language, page_width, page_height, timeout_seconds
+                quality = 0.86 if psm == 6 else 0.31
+                return text_items(ASH_CAVERN_STALKER, confidence=quality), quality
+
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "fixture.png"
+            image.touch()
+            result = ControlledEngine(FixturePreprocessor()).analyze_page(
+                image, "ENGLISH", 612, 792, 10
+            )
+            self.assertEqual(result.metadata["psm"], 6)
+            self.assertTrue(result.metadata["psmFallback"])
 
 
 if __name__ == "__main__":

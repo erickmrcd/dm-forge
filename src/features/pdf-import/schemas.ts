@@ -80,14 +80,28 @@ const pageSchema = z.object({
   extractionMethod: z.enum(["NATIVE", "OCR"]),
   items: z.array(textItemSchema),
   regions: z.array(z.record(z.string(), z.unknown())),
+  extractionMetadata: z.record(z.string(), z.unknown()),
   error: z.string().optional(),
+});
+
+const sourceFragmentSchema = z.object({
+  pageNumber: z.number().int().positive(),
+  text: z.string(),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  readingOrder: z.number().int().nonnegative(),
+  regionRole: z.string(),
+  relevance: z.string(),
 });
 
 export const workerCandidateSchema = z.object({
   sourcePageStart: z.number().int().positive(),
   sourcePageEnd: z.number().int().positive(),
-  extractionMethod: z.enum(["NATIVE", "OCR"]),
+  extractionMethod: z.enum(["NATIVE", "OCR", "HYBRID"]),
   rawText: z.string().min(1),
+  sourceFragments: z.array(sourceFragmentSchema),
   detectionConfidence: z.number().min(0).max(1),
   ocrConfidence: z.number().min(0).max(1).nullable(),
   parsedData: candidateMonsterSchema,
@@ -99,6 +113,16 @@ export const workerCandidateSchema = z.object({
   warnings: z.array(issueSchema),
   signals: z.record(z.string(), z.boolean()),
   region: z.record(z.string(), z.number()),
+  layoutAmbiguous: z.boolean(),
+  forceReview: z.boolean(),
+  continuationConfidence: z.number().min(0).max(1).nullable(),
+  possibleContinuation: z
+    .object({
+      pageNumber: z.number().int().positive(),
+      confidence: z.number().min(0).max(1),
+      signals: z.record(z.string(), z.boolean()),
+    })
+    .nullable(),
 });
 
 const workerStatsSchema = z.object({
