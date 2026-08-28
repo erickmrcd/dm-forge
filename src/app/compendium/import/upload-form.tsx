@@ -52,6 +52,13 @@ export function UploadForm() {
             <label>
               <input name="contentType" type="radio" value="MAGIC_ITEMS" /> Magic Items
             </label>
+            <label>
+              <input name="contentType" type="radio" value="CHARACTER_CLASSES" /> Classes /
+              Subclasses
+            </label>
+            <label>
+              <input name="contentType" type="radio" value="FEATS" /> Feats
+            </label>
           </div>
         </fieldset>
         <div className="field">

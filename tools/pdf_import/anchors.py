@@ -96,6 +96,49 @@ ATTUNEMENT_ANCHORS = (
     "requiere armonizacion",
 )
 
+# Character-option vocabulary is centralized here so detectors and parsers use the
+# same English/Spanish normalization rules.
+CLASS_SECTION_ANCHORS = {
+    "hitPoints": ("hit points", "puntos de golpe"),
+    "hitDice": ("hit dice", "hit die", "dados de golpe", "dado de golpe"),
+    "proficiencies": ("proficiencies", "proficiency", "competencias", "competencia"),
+    "equipment": ("equipment", "starting equipment", "equipo", "equipo inicial"),
+    "features": ("class features", "features", "rasgos de clase", "rasgos"),
+    "primaryAbility": ("primary ability", "primary abilities", "aptitud principal", "caracteristica principal"),
+    "savingThrows": ("saving throws", "saving throw proficiencies", "tiradas de salvacion", "salvaciones"),
+    "armor": ("armor", "armour", "armadura", "armaduras"),
+    "weapons": ("weapons", "weapon", "armas", "arma"),
+    "tools": ("tools", "tool", "herramientas", "herramienta"),
+    "skills": ("skills", "skill", "habilidades", "habilidad"),
+}
+
+CLASS_TABLE_ANCHORS = {
+    "level": ("level", "lvl", "nivel"),
+    "proficiencyBonus": ("proficiency bonus", "prof. bonus", "pb", "bonificador de competencia", "bc"),
+    "features": ("features", "class features", "rasgos", "rasgos de clase"),
+}
+
+SUBCLASS_ANCHORS = (
+    "subclass",
+    "subclass option",
+    "archetype",
+    "path of",
+    "circle of",
+    "school of",
+    "tradition",
+    "subclase",
+    "opcion de subclase",
+    "arquetipo",
+    "senda de",
+    "circulo de",
+    "tradicion",
+)
+
+FEAT_FIELD_ANCHORS = {
+    "prerequisite": ("prerequisite", "prerequisites", "prerrequisito", "prerrequisitos"),
+    "repeatable": ("repeatable", "repeatable feat", "repetible", "dote repetible"),
+}
+
 
 def starts_with_anchor(value: str, anchors: tuple[str, ...]) -> bool:
     normalized = plain(value).strip()

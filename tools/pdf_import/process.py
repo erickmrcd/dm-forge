@@ -11,7 +11,16 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.pdf_import import EXTRACTOR_VERSION, MAGIC_ITEM_PARSER_VERSION, PARSER_VERSION, SPELL_PARSER_VERSION
+from tools.pdf_import import (
+    CLASS_PARSER_VERSION,
+    EXTRACTOR_VERSION,
+    FEAT_PARSER_VERSION,
+    MAGIC_ITEM_PARSER_VERSION,
+    PARSER_VERSION,
+    SPELL_PARSER_VERSION,
+)
+from tools.pdf_import.character_classes import ClassSectionDetector, ClassSectionParser, score_character_option, validate_character_option
+from tools.pdf_import.feats import FeatBlockDetector, FeatBlockParser, score_feat, validate_feat
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.extraction import JobCancelledError, extract_document
 from tools.pdf_import.layout import normalize_document_layout
@@ -183,6 +192,8 @@ def run(
         "MONSTERS": (MonsterBlockDetector(), MonsterStatBlockParser(), validate_monster, score_candidate, PARSER_VERSION),
         "SPELLS": (SpellBlockDetector(), SpellBlockParser(), validate_spell, score_spell, SPELL_PARSER_VERSION),
         "MAGIC_ITEMS": (MagicItemBlockDetector(), MagicItemBlockParser(), validate_magic_item, score_magic_item, MAGIC_ITEM_PARSER_VERSION),
+        "CHARACTER_CLASSES": (ClassSectionDetector(), ClassSectionParser(), validate_character_option, score_character_option, CLASS_PARSER_VERSION),
+        "FEATS": (FeatBlockDetector(), FeatBlockParser(), validate_feat, score_feat, FEAT_PARSER_VERSION),
     }
     if content_type not in processors:
         raise ValueError(f"Unsupported content type: {content_type}")
@@ -221,7 +232,11 @@ def run(
     candidates = []
     for detected_candidate in detected:
         try:
-            parsed = parser.parse(detected_candidate["rawText"])
+            parsed = (
+                parser.parse_candidate(detected_candidate)
+                if hasattr(parser, "parse_candidate")
+                else parser.parse(detected_candidate["rawText"])
+            )
             issues = validator(parsed)
             confidence = scorer(
                 parsed,
@@ -329,6 +344,20 @@ def run(
             ),
             "reviewCandidates": sum(item["status"] == "NEEDS_REVIEW" for item in candidates),
             "failedCandidates": sum(item["status"] == "FAILED" for item in candidates),
+            "detectedClasses": sum(item.get("parsedData", {}).get("candidateKind") == "CLASS" for item in candidates),
+            "detectedSubclasses": sum(
+                1 if item.get("parsedData", {}).get("candidateKind") == "SUBCLASS"
+                else len(item.get("parsedData", {}).get("subclasses", []))
+                for item in candidates
+            ),
+            "detectedFeatures": sum(
+                len(item.get("parsedData", {}).get("features", []))
+                + sum(len(subclass.get("features", [])) for subclass in item.get("parsedData", {}).get("subclasses", []))
+                + len(item.get("parsedData", {}).get("subclass", {}).get("features", []))
+                for item in candidates
+            ),
+            "progressionRows": sum(len(item.get("parsedData", {}).get("progression", [])) for item in candidates),
+            "warningCount": sum(len(item.get("warnings", [])) for item in candidates),
         },
         "pageErrors": [
             {"pageNumber": page.page_number, "message": page.error} for page in pages if page.error
@@ -353,7 +382,11 @@ def main() -> int:
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--cancel-file", type=Path)
     parser.add_argument("--reuse-result", type=Path)
-    parser.add_argument("--content-type", default="MONSTERS", choices=("MONSTERS", "SPELLS", "MAGIC_ITEMS"))
+    parser.add_argument(
+        "--content-type",
+        default="MONSTERS",
+        choices=("MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS"),
+    )
     arguments = parser.parse_args()
     if arguments.check:
         return check_environment()

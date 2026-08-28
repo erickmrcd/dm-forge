@@ -11,6 +11,7 @@ import {
   rejectCandidateAction,
 } from "../../../actions";
 import { ContentCandidateReview } from "../../../content-review";
+import { CharacterOptionReview } from "../../../character-option-review";
 
 const pendingStatuses = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 
@@ -86,6 +87,9 @@ export default async function MonsterReviewPage({
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const importType = await prisma.importJob.findUnique({ where: { id }, select: { type: true } });
+  if (importType && ["CHARACTER_CLASS_PDF", "FEAT_PDF"].includes(importType.type)) {
+    return <CharacterOptionReview jobId={id} query={query} />;
+  }
   if (importType && importType.type !== "MONSTER_PDF") {
     return <ContentCandidateReview jobId={id} query={query} />;
   }

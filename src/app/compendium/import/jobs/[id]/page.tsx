@@ -68,6 +68,18 @@ export default async function ImportJobPage({
       magicItemCandidates: {
         select: { status: true, confidenceLevel: true, duplicateMagicItemId: true, warnings: true },
       },
+      classCandidates: {
+        select: {
+          status: true,
+          confidenceLevel: true,
+          duplicateClassId: true,
+          duplicateSubclassId: true,
+          warnings: true,
+        },
+      },
+      featCandidates: {
+        select: { status: true, confidenceLevel: true, duplicateFeatId: true, warnings: true },
+      },
     },
   });
   if (!job) notFound();
@@ -76,7 +88,11 @@ export default async function ImportJobPage({
       ? job.spellCandidates
       : job.type === "MAGIC_ITEM_PDF"
         ? job.magicItemCandidates
-        : job.candidates;
+        : job.type === "CHARACTER_CLASS_PDF"
+          ? job.classCandidates
+          : job.type === "FEAT_PDF"
+            ? job.featCandidates
+            : job.candidates;
   const high = candidates.filter((item) => item.confidenceLevel === "HIGH").length;
   const lowOrReview = candidates.filter(
     (item) => item.status === "NEEDS_REVIEW" || item.confidenceLevel === "LOW",
@@ -87,7 +103,11 @@ export default async function ImportJobPage({
       ? item.duplicateMonsterId
       : "duplicateSpellId" in item
         ? item.duplicateSpellId
-        : item.duplicateMagicItemId,
+        : "duplicateMagicItemId" in item
+          ? item.duplicateMagicItemId
+          : "duplicateClassId" in item
+            ? item.duplicateClassId || item.duplicateSubclassId
+            : item.duplicateFeatId,
   ).length;
   const warnings = candidates.reduce((total, item) => total + countIssues(item.warnings), 0);
   const active = activeStatuses.has(job.status);
@@ -122,12 +142,18 @@ export default async function ImportJobPage({
                       ? "SPELLS"
                       : job.type === "MAGIC_ITEM_PDF"
                         ? "MAGIC_ITEMS"
-                        : "MONSTERS"
+                        : job.type === "CHARACTER_CLASS_PDF"
+                          ? "CHARACTER_CLASSES"
+                          : job.type === "FEAT_PDF"
+                            ? "FEATS"
+                            : "MONSTERS"
                   }
                 >
                   <option value="MONSTERS">Monsters</option>
                   <option value="SPELLS">Spells</option>
                   <option value="MAGIC_ITEMS">Magic Items</option>
+                  <option value="CHARACTER_CLASSES">Classes / Subclasses</option>
+                  <option value="FEATS">Feats</option>
                 </select>
                 <button className="button" name="mode" type="submit" value="FULL">
                   <RefreshCw size={14} /> Reprocess
@@ -165,6 +191,26 @@ export default async function ImportJobPage({
           </strong>
           <span className="stat-label">Pages</span>
         </div>
+        {job.type === "CHARACTER_CLASS_PDF" ? (
+          <>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedClasses}</strong>
+              <span className="stat-label">Classes</span>
+            </div>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedSubclasses}</strong>
+              <span className="stat-label">Subclasses</span>
+            </div>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedFeatures}</strong>
+              <span className="stat-label">Features</span>
+            </div>
+            <div className="stat">
+              <strong className="stat-value">{job.progressionRows}</strong>
+              <span className="stat-label">Progression rows</span>
+            </div>
+          </>
+        ) : null}
         <div className="stat">
           <strong className="stat-value">{job.currentPage || "—"}</strong>
           <span className="stat-label">Current page</span>
@@ -277,7 +323,11 @@ export default async function ImportJobPage({
                   ? "/compendium/spells"
                   : job.type === "MAGIC_ITEM_PDF"
                     ? "/compendium/magic-items"
-                    : "/compendium/monsters"
+                    : job.type === "CHARACTER_CLASS_PDF"
+                      ? "/compendium/classes"
+                      : job.type === "FEAT_PDF"
+                        ? "/compendium/feats"
+                        : "/compendium/monsters"
               }
             >
               Open Compendium
@@ -294,7 +344,11 @@ export default async function ImportJobPage({
               ? "spell"
               : job.type === "MAGIC_ITEM_PDF"
                 ? "magic item"
-                : "monster"}{" "}
+                : job.type === "CHARACTER_CLASS_PDF"
+                  ? "class or subclass"
+                  : job.type === "FEAT_PDF"
+                    ? "feat"
+                    : "monster"}{" "}
             candidates were detected.
           </p>
         )}

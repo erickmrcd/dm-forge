@@ -215,9 +215,19 @@ The job UI shows current stage/page, elapsed time, heartbeat, native/OCR counts,
 
 ## Typed content adapters
 
-The upload form requires an explicit content type: Monsters, Spells, or Magic Items. After normalized layout, the job runs only that adapter. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
+The upload form requires an explicit content type: Monsters, Spells, Magic Items, Classes / Subclasses, or Feats. After normalized layout, the job runs only that adapter. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
 
 Spell parsing structures level, school, V/S/M, concentration, ritual, higher levels, and optional class-name text. Magic-item parsing structures category, rarity, attunement, optional attunement requirements, and description. Both preserve `rawText`, parser version, field confidence, page geometry, and multipage provenance. Reprocessing can reuse extraction for a different explicit content type.
+
+### Character options
+
+`ClassSectionDetector` detects long document sections rather than independent page blocks. Its maintained state distinguishes a class start, continuation pages, progression, feature prose, embedded subclass sections, standalone subclass sections, and a new consecutive class. It uses several English/Spanish signals together—Hit Points/Puntos de Golpe, Hit Dice/Dados de Golpe, Proficiencies/Competencias, Equipment/Equipo, Features/Rasgos, level headings, and table anchors—rather than one exact heading.
+
+Class progression parsing groups source fragments by page and vertical proximity, identifies header x-coordinates, and assigns each row cell to the nearest column. `Level`, proficiency bonus, and features receive stable fields; every other header/value pair remains in `progressionData`. Each row has dedicated confidence. Non-increasing, duplicate, or out-of-range levels are invalid; gaps are warnings routed to Review because OCR may have dropped a row.
+
+`FeatBlockDetector` prefers an entry name, prerequisite heading, and descriptive prose. Feats without prerequisites can use emphasized short headings plus substantial prose at lower confidence. These thresholds reject short index/list/table rows. Its continuation detector can join adjacent prose pages but stops at a new complete feat. Both adapters preserve ordered page/bounding-box/text fragments and use the same native/OCR/hybrid extraction path as older content types.
+
+Standalone subclasses normalize their detected parent name and match only classes in the same ruleset. One match is proposed; no match or multiple matches remain `NEEDS_REVIEW` and require an explicit parent selection. Class candidates must be approved as a hierarchy, while high-confidence feats retain bulk import.
 
 ## Tests
 
@@ -230,7 +240,7 @@ pnpm test
 
 Python tests generate only original DM Forge fiction at runtime. Fast deterministic tests retain fake OCR engines for native/scanned/hybrid selection, layout, PSM fallback, parser validation, multipage joining, uncertain continuation, and false-continuation protection.
 
-The integration suite invokes installed Tesseract against raster-only PDFs and covers scanned Monster, Spell, and Magic Item candidates, a hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. PostgreSQL integration covers provenance, duplicate decisions, SRD regression, and Global Search.
+The integration suite invokes installed Tesseract against raster-only PDFs and covers scanned Monster, Spell, Magic Item, Class progression, and Feat candidates, a hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. PostgreSQL integration covers provenance, hierarchy transactions, rollback, standalone subclass sources, duplicate decisions, SRD regression, and Global Search.
 
 ## Configuration
 
@@ -251,8 +261,10 @@ The integration suite invokes installed Tesseract against raster-only PDFs and c
 - Extremely ornamented or non-standard layouts can require manual region/text correction.
 - Continuation is deliberately conservative and may leave a genuinely related page for review rather than risk combining distinct entries.
 - Orientation detection declines pages with too little text instead of guessing.
-- The deterministic adapters are optimized for common D&D 5e Monster, Spell, and Magic Item layouts, not arbitrary RPG documents.
+- The deterministic adapters are optimized for common D&D 5e Monster, Spell, Magic Item, Class/Subclass, and Feat layouts, not arbitrary RPG documents.
+- Decorative progression tables can shift OCR cells into adjacent columns and require Review correction.
+- Nonstandard homebrew class chapters and highly fragmented features may not be detected or may need manual level/page correction.
 - PDF review uses the browser's inline viewer; there is no custom annotation layer.
-- Classes, subclasses, feats, species, backgrounds, encounters, complex tables, and rules automation remain out of scope.
+- Species, backgrounds, character building, level-up automation, arbitrary complex tables, and executable rules remain out of scope.
 
 For a failed or interrupted job, start with the UI message, then inspect `worker.log`, `error.json`, and—only when debug mode was explicitly enabled—the private debug directory. Never attach private artifacts to a public report without reviewing their content.

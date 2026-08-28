@@ -205,7 +205,7 @@ export async function ContentCandidateReview({
     where: { id: jobId },
     include: { sourceDocument: { include: { sourceBook: true } } },
   });
-  if (!base || base.type === "MONSTER_PDF") notFound();
+  if (!base || (base.type !== "SPELL_PDF" && base.type !== "MAGIC_ITEM_PDF")) notFound();
   const isSpell = base.type === "SPELL_PDF";
   const rawCandidates = isSpell
     ? await prisma.spellImportCandidate.findMany({

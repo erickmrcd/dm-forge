@@ -67,9 +67,9 @@ review + explicit duplicate resolution
 typed domain entity + typed Source relation
 ```
 
-The normalized document pipeline is shared. `ImportJob.type` selects one content adapter after layout reconstruction: the existing Monster detector/parser, `SpellBlockDetector`/`SpellBlockParser`, or `MagicItemBlockDetector`/`MagicItemBlockParser`. The adapters own only detection, conservative continuation, parsing, validation, and deterministic confidence. They do not duplicate upload, storage, extraction, preprocessing, OCR, reading order, progress, cancellation, or reprocessing.
+The normalized document pipeline is shared. `ImportJob.type` selects one content adapter after layout reconstruction: Monster, Spell, Magic Item, Character Class, or Feat. `ClassSectionDetector` is deliberately stateful across pages and `ClassSectionParser` consumes fragment geometry for progression tables; the other adapters remain entry-oriented. Adapters own only detection, conservative continuation, parsing, validation, and deterministic confidence. They do not duplicate upload, storage, extraction, preprocessing, OCR, reading order, progress, cancellation, or reprocessing.
 
-Candidates remain typed (`MonsterImportCandidate`, `SpellImportCandidate`, and `MagicItemImportCandidate`) instead of using an unbounded JSON catch-all. They intentionally share the same lifecycle fields and Review layout while retaining schema-specific editors and foreign keys.
+Candidates remain typed (`MonsterImportCandidate`, `SpellImportCandidate`, `MagicItemImportCandidate`, `ClassImportCandidate`, and `FeatImportCandidate`) instead of using an unbounded JSON catch-all. Class candidates contain a validated hierarchical payload: metadata, progression, features, embedded subclasses, subclass features, fragment provenance, and parser version. Standalone subclass candidates use the same audited lifecycle but require an explicit parent before import.
 
 The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`. Progress and results are atomic JSON files under the ignored private job directory; PostgreSQL remains authoritative for user-visible status and queue membership. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost.
 
@@ -85,7 +85,7 @@ Multipage candidates retain ordered source fragments with page number, bounding 
 
 Pages and data components are Server Components by default. Only the sidebar (active-route state) and reusable entity form (`useActionState`) are Client Components.
 
-Compendium monster, spell, and magic-item lists compose PostgreSQL filters and ordering in one query, are paginated, and load filter facets in parallel. Indexed structured fields, normalized name/ruleset, and provenance columns support these access patterns. Global search executes one bounded query per entity type in parallel and constructs source-aware routes; it does not perform per-result lookups.
+Compendium monster, spell, magic-item, class, subclass, and feat lists compose PostgreSQL filters and ordering in one query and load filter facets in parallel. Class progression renders from extensible JSON columns in a horizontally scrollable table. Indexed structured fields, normalized name/ruleset, parent class, and provenance columns support these access patterns. Global search executes one bounded query per entity type in parallel and constructs source-aware routes; it does not perform per-result lookups.
 
 ## Data ownership
 
@@ -93,7 +93,9 @@ Campaign owns Adventures and NPCs. Adventure owns Chapters, Encounters, and Puzz
 
 Conditions, Equipment, and RuleArticle are independent global compendium records. Their schemas include stable slugs and source metadata so future legal datasets or homebrew workflows can use the same provenance boundary.
 
-Private source documents do not own imported domain entities. Soft-deleting a document removes the private PDF while retaining Monsters, Spells, Magic Items, and provenance metadata. Source-document foreign keys are optional so imported records survive a missing document. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset and never crosses the 2014/2024 boundary.
+Private source documents do not own imported domain entities. Soft-deleting a document removes the private PDF while retaining Monsters, Spells, Magic Items, Classes, Subclasses, Feats, and provenance metadata. Source-document foreign keys are optional so imported records survive a missing document. Class/subclass feature provenance also retains direct page ranges. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset; subclasses additionally include the parent class. Matching never crosses the 2014/2024 boundary.
+
+Class approval is a single database transaction covering the class, progression rows, class features, embedded subclasses, subclass features, and all source rows. Standalone subclass approval is separately atomic and does not update its parent class. Restrictive class/feature foreign keys prevent an accidental class delete from cascading through its hierarchy; callers must explicitly inspect and remove dependants.
 
 ## Deliberate limits
 

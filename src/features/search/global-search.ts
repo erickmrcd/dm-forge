@@ -24,6 +24,9 @@ export async function globalSearch(
     monsters,
     spells,
     magicItems,
+    classes,
+    subclasses,
+    feats,
     encounters,
     puzzles,
     conditions,
@@ -58,6 +61,19 @@ export async function globalSearch(
       take: 20,
     }),
     client.magicItem.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.characterClass.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.subclass.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      include: { characterClass: true },
+      take: 20,
+    }),
+    client.feat.findMany({
       where: { name: { contains: query, mode: "insensitive" } },
       take: 20,
     }),
@@ -138,6 +154,27 @@ export async function globalSearch(
       type: "Magic Item",
       href: `/compendium/magic-items/${item.slug}`,
       context: `${item.rarity.replaceAll("_", " ").toLowerCase()} · ${item.category.replaceAll("_", " ").toLowerCase()}`,
+    })),
+    ...classes.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Class",
+      href: `/compendium/classes/${item.slug}`,
+      context: `d${item.hitDie} · ${item.ruleset.replaceAll("_", " ")}`,
+    })),
+    ...subclasses.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Subclass",
+      href: `/compendium/subclasses/${item.slug}`,
+      context: item.characterClass.name,
+    })),
+    ...feats.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Feat",
+      href: `/compendium/feats/${item.slug}`,
+      context: item.prerequisiteText ?? "No prerequisite stated",
     })),
     ...encounters.map((item) => ({
       id: item.id,

@@ -23,6 +23,18 @@ SourceBook 1 -- * SourceDocument 1 -- * ImportJob
     +-- * MagicItemSource * - 1 MagicItem
 ```
 
+```text
+CharacterClass 1 -- * ClassProgressionLevel
+       |       1 -- * ClassFeature
+       |       1 -- * Subclass 1 -- * SubclassFeature
+       +---------- * ClassSource
+Subclass ------------------------- * SubclassSource
+Feat 1 ---------------------------- * FeatSource
+
+ImportJob 1 -- * ClassImportCandidate
+          1 -- * FeatImportCandidate
+```
+
 ## Campaign structure
 
 A `Campaign` owns reusable `Npc` records and contains `Adventure` records. An Adventure has a lifecycle status and optional recommended level range. Ordered `Chapter` records contain ordered `Scene` records. The database enforces unique order numbers within each parent.
@@ -37,6 +49,20 @@ Variable named entries—traits, actions, bonus actions, reactions, and legendar
 
 Lair actions, regional effects, and spellcasting use the same descriptive JSON entry shape. None of these fields is executable combat logic.
 
+## Classes, subclasses, progression, and features
+
+The Prisma model is named `CharacterClass` and maps to the PostgreSQL table `Class`; this keeps application code unambiguous while preserving the domain name in storage. Hit Die is stored as its structured die size (`6`, `8`, `10`, or `12`) with optional original source text. Variable proficiencies, skill choices, equipment, and starting values use arrays or typed JSON rather than per-class columns.
+
+`ClassProgressionLevel` is unique by class and level. It stores level, optional proficiency bonus, referenced feature names, a generic `progressionData` object, source page, and table confidence. Spell slots, cantrips known, rages, martial-arts dice, and other source columns remain descriptive data inside that object; they do not drive a spellcasting or level-up engine.
+
+`ClassFeature` and `SubclassFeature` store numeric levels from 1 through 20, stable source order, prose, optional source document, and page range. Repeated or improved features remain separate entries when the source presents them separately. A `Subclass` always references a `CharacterClass`, but its `SubclassSource` can reference a different supplement from the class's `ClassSource`.
+
+Class and feature relationships use restrictive deletion. Removing a class with progression, features, or subclasses requires explicit dependent cleanup and cannot silently cascade.
+
+## Feats
+
+`Feat` stores name, normalized name, slug, prose description, optional unparsed prerequisite text, optional repeatable flag, source type, ruleset, and provenance. Prerequisites and effects are intentionally not executable rules.
+
 ## Private document import
 
 - `SourceBook` records title, optional short name/publisher, ruleset, document language, source kind, and notes.
@@ -46,12 +72,15 @@ Lair actions, regional effects, and spellcasting use the same descriptive JSON e
 - `MonsterSource` joins a Monster to a book and optional document/page range with ruleset and import method.
 - `SpellImportCandidate` and `MagicItemImportCandidate` mirror the audit/provenance lifecycle without weakening their parsed-data schemas.
 - `SpellSource` and `MagicItemSource` preserve book, optional document, page range, ruleset, and import method. Reprints add source rows rather than silently overwriting an entity.
+- `ClassImportCandidate` preserves hierarchical class/subclass payloads, granular fragments, parser version, duplicate matches, optional parent match, and eventual imported class or subclass.
+- `FeatImportCandidate` preserves the same audited lifecycle for descriptive feats.
+- `ClassSource`, `SubclassSource`, and `FeatSource` allow independent source books/documents and page ranges; feature records retain their own page provenance.
 
-A job owns candidates of its declared type. A candidate must exist before a PDF result can become a Monster, Spell, or Magic Item. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to a domain model.
+A job owns candidates of its declared type. A candidate must exist before a PDF result can become a Monster, Spell, Magic Item, Class, Subclass, or Feat. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to a domain model.
 
 ## Spells and magic items
 
-`Spell.level` is an integer from 0 through 9 and `school` is a fixed enum. V/S/M, concentration, and ritual are booleans; material prose and the original component line remain available. `classNames String[]` is an intentional temporary bridge until v0.2.3 introduces class relations. Description and higher-level prose remain descriptive, not executable rules.
+`Spell.level` is an integer from 0 through 9 and `school` is a fixed enum. V/S/M, concentration, and ritual are booleans; material prose and the original component line remain available. `classNames String[]` remains descriptive source text: class import does not automatically duplicate or create Spell Compendium relationships. Description and higher-level prose remain descriptive, not executable rules.
 
 `MagicItem` is separate from general `Equipment`. Category, rarity, and attunement are structured; freeform attunement requirements and description preserve mechanics without trying to automate charges, activation, DCs, damage, or embedded spells.
 
