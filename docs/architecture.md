@@ -64,8 +64,12 @@ atomic result.json → MonsterImportCandidate rows
 review + explicit duplicate resolution
         |
         v
-Monster + MonsterSource
+typed domain entity + typed Source relation
 ```
+
+The normalized document pipeline is shared. `ImportJob.type` selects one content adapter after layout reconstruction: the existing Monster detector/parser, `SpellBlockDetector`/`SpellBlockParser`, or `MagicItemBlockDetector`/`MagicItemBlockParser`. The adapters own only detection, conservative continuation, parsing, validation, and deterministic confidence. They do not duplicate upload, storage, extraction, preprocessing, OCR, reading order, progress, cancellation, or reprocessing.
+
+Candidates remain typed (`MonsterImportCandidate`, `SpellImportCandidate`, and `MagicItemImportCandidate`) instead of using an unbounded JSON catch-all. They intentionally share the same lifecycle fields and Review layout while retaining schema-specific editors and foreign keys.
 
 The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`. Progress and results are atomic JSON files under the ignored private job directory; PostgreSQL remains authoritative for user-visible status and queue membership. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost.
 
@@ -81,7 +85,7 @@ Multipage candidates retain ordered source fragments with page number, bounding 
 
 Pages and data components are Server Components by default. Only the sidebar (active-route state) and reusable entity form (`useActionState`) are Client Components.
 
-The monster list composes PostgreSQL filters and ordering in one query, is paginated, and loads filter facets in parallel. Indexed source, name, numeric CR, size, type, normalized name/ruleset, and provenance columns support this access pattern. The global search executes one bounded query per entity type in parallel and constructs source-aware monster routes; it does not perform per-result lookups.
+Compendium monster, spell, and magic-item lists compose PostgreSQL filters and ordering in one query, are paginated, and load filter facets in parallel. Indexed structured fields, normalized name/ruleset, and provenance columns support these access patterns. Global search executes one bounded query per entity type in parallel and constructs source-aware routes; it does not perform per-result lookups.
 
 ## Data ownership
 
@@ -89,7 +93,7 @@ Campaign owns Adventures and NPCs. Adventure owns Chapters, Encounters, and Puzz
 
 Conditions, Equipment, and RuleArticle are independent global compendium records. Their schemas include stable slugs and source metadata so future legal datasets or homebrew workflows can use the same provenance boundary.
 
-Private source documents do not own imported Monsters. Soft-deleting a document removes the private PDF while retaining domain entities and provenance metadata. `MonsterSource.sourceDocumentId` is optional so an imported monster can survive a missing document. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset and never crosses the 2014/2024 boundary.
+Private source documents do not own imported domain entities. Soft-deleting a document removes the private PDF while retaining Monsters, Spells, Magic Items, and provenance metadata. Source-document foreign keys are optional so imported records survive a missing document. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset and never crosses the 2014/2024 boundary.
 
 ## Deliberate limits
 

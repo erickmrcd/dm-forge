@@ -11,11 +11,17 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.pdf_import import EXTRACTOR_VERSION, PARSER_VERSION
+from tools.pdf_import import EXTRACTOR_VERSION, MAGIC_ITEM_PARSER_VERSION, PARSER_VERSION, SPELL_PARSER_VERSION
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.extraction import JobCancelledError, extract_document
 from tools.pdf_import.layout import normalize_document_layout
 from tools.pdf_import.monsters import MonsterBlockDetector, MonsterStatBlockParser, score_candidate, validate_monster
+from tools.pdf_import.spells import SpellBlockDetector, SpellBlockParser
+from tools.pdf_import.spells.confidence import score_spell
+from tools.pdf_import.spells.validator import validate_spell
+from tools.pdf_import.magic_items import MagicItemBlockDetector, MagicItemBlockParser
+from tools.pdf_import.magic_items.confidence import score_magic_item
+from tools.pdf_import.magic_items.validator import validate_magic_item
 from tools.pdf_import.ocr import ImagePreprocessor, OcrUnavailableError, TesseractOcrEngine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -129,6 +135,7 @@ def run(
     debug: bool = False,
     cancel_file: Path | None = None,
     reuse_result: Path | None = None,
+    content_type: str = "MONSTERS",
 ) -> dict:
     progress_path = output_directory / "progress.json"
     result_path = output_directory / "result.json"
@@ -172,7 +179,15 @@ def run(
         }
     )
     normalize_document_layout(pages)
-    detected = MonsterBlockDetector().detect(pages)
+    processors = {
+        "MONSTERS": (MonsterBlockDetector(), MonsterStatBlockParser(), validate_monster, score_candidate, PARSER_VERSION),
+        "SPELLS": (SpellBlockDetector(), SpellBlockParser(), validate_spell, score_spell, SPELL_PARSER_VERSION),
+        "MAGIC_ITEMS": (MagicItemBlockDetector(), MagicItemBlockParser(), validate_magic_item, score_magic_item, MAGIC_ITEM_PARSER_VERSION),
+    }
+    if content_type not in processors:
+        raise ValueError(f"Unsupported content type: {content_type}")
+    detector, parser, validator, scorer, parser_version = processors[content_type]
+    detected = detector.detect(pages)
     if debug:
         _atomic_json(
             output_directory / "debug" / "detected-regions.json",
@@ -203,13 +218,12 @@ def run(
             "detectedCandidates": len(detected),
         }
     )
-    parser = MonsterStatBlockParser()
     candidates = []
     for detected_candidate in detected:
         try:
             parsed = parser.parse(detected_candidate["rawText"])
-            issues = validate_monster(parsed)
-            confidence = score_candidate(
+            issues = validator(parsed)
+            confidence = scorer(
                 parsed,
                 issues,
                 detected_candidate["detectionConfidence"],
@@ -298,8 +312,9 @@ def run(
     result = {
         "schemaVersion": 1,
         "jobId": job_id,
+        "contentType": content_type,
         "extractorVersion": EXTRACTOR_VERSION,
-        "parserVersion": PARSER_VERSION,
+        "parserVersion": parser_version,
         "ocrEngine": engine.name,
         "ocrVersion": engine.version() if ocr_pages and failed_pages < ocr_pages else None,
         "stats": {
@@ -328,7 +343,7 @@ def run(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Extract private monster statblocks from a local PDF.")
+    parser = argparse.ArgumentParser(description="Extract private compendium entries from a local PDF.")
     parser.add_argument("--check", action="store_true", help="Report local PDF/OCR dependencies.")
     parser.add_argument("--document", type=Path)
     parser.add_argument("--job")
@@ -338,6 +353,7 @@ def main() -> int:
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--cancel-file", type=Path)
     parser.add_argument("--reuse-result", type=Path)
+    parser.add_argument("--content-type", default="MONSTERS", choices=("MONSTERS", "SPELLS", "MAGIC_ITEMS"))
     arguments = parser.parse_args()
     if arguments.check:
         return check_environment()
@@ -353,6 +369,7 @@ def main() -> int:
             arguments.debug,
             arguments.cancel_file.resolve() if arguments.cancel_file else None,
             arguments.reuse_result.resolve() if arguments.reuse_result else None,
+            arguments.content_type,
         )
     except JobCancelledError:
         logger.info("job=%s stage=cancelled", arguments.job)

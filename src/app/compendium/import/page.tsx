@@ -5,7 +5,7 @@ import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
 import { prisma } from "@/lib/prisma";
 import { UploadForm } from "./upload-form";
 
-export const metadata = { title: "Import monster PDF" };
+export const metadata = { title: "Import private content" };
 
 function statusLabel(value: string) {
   return value.replaceAll("_", " ").toLowerCase();
@@ -27,8 +27,8 @@ export default async function PdfImportPage({
     <>
       <PageHeader
         eyebrow="Compendium · Import"
-        title="Import monster PDF"
-        description="Extract monster statblocks from a private local PDF using native text or local Tesseract OCR."
+        title="Import private content"
+        description="Extract monsters, spells, or magic items from a private local PDF using native text or local Tesseract OCR."
       />
       {error ? <p className="form-error">{error}</p> : null}
       {notice ? <p className="form-notice">{notice}</p> : null}
@@ -51,6 +51,7 @@ export default async function PdfImportPage({
                     {job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title}
                   </strong>
                   <span className="muted small block-text">
+                    {job.type.replace("_PDF", "").replaceAll("_", " ").toLowerCase()} ·{" "}
                     {job.processedPages} / {job.totalPages || "?"} pages · {job.detectedCandidates}{" "}
                     candidates
                   </span>

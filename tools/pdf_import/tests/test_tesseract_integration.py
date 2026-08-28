@@ -7,6 +7,7 @@ from pathlib import Path
 from tools.pdf_import.ocr import OcrUnavailableError, TesseractOcrEngine
 from tools.pdf_import.process import run
 from tools.pdf_import.tests.fixture_factory import hybrid_pdf, scanned_pdf
+from tools.pdf_import.tests.test_typed_content_pipeline import EMBER_STEP, LANTERN
 
 
 class TesseractIntegrationTests(unittest.TestCase):
@@ -82,6 +83,24 @@ class TesseractIntegrationTests(unittest.TestCase):
                 metadata = result["pages"][0]["extractionMetadata"]
                 self.assertIn(metadata["detectedRotation"], (90, 180, 270))
                 self.assertEqual(result["candidates"][0]["parsedData"]["hitPoints"], 52)
+
+    def test_integration_real_tesseract_scanned_spell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "spell.pdf"
+            scanned_pdf(pdf, text=EMBER_STEP)
+            result = run(pdf, "ocr-spell", root / "output", "ENGLISH", 45, content_type="SPELLS")
+            self.assertEqual(result["stats"]["ocrPages"], 1)
+            self.assertEqual(result["candidates"][0]["parsedData"]["school"], "CONJURATION")
+
+    def test_integration_real_tesseract_scanned_magic_item(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pdf = root / "magic-item.pdf"
+            scanned_pdf(pdf, text=LANTERN)
+            result = run(pdf, "ocr-item", root / "output", "ENGLISH", 45, content_type="MAGIC_ITEMS")
+            self.assertEqual(result["stats"]["ocrPages"], 1)
+            self.assertEqual(result["candidates"][0]["parsedData"]["rarity"], "RARE")
 
 
 if __name__ == "__main__":

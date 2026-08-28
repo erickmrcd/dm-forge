@@ -15,6 +15,8 @@ import {
   ScrollText,
   ShieldCheck,
   Swords,
+  BookOpen,
+  Gem,
 } from "lucide-react";
 
 const groups = [
@@ -35,6 +37,8 @@ const groups = [
     label: "Compendium",
     items: [
       { href: "/compendium/monsters", label: "Monsters", icon: Boxes },
+      { href: "/compendium/spells", label: "Spells", icon: BookOpen },
+      { href: "/compendium/magic-items", label: "Magic Items", icon: Gem },
       { href: "/compendium/conditions", label: "Conditions", icon: ShieldCheck },
       { href: "/compendium/equipment", label: "Equipment", icon: PackageSearch },
       { href: "/compendium/rules", label: "Rules", icon: ScrollText },

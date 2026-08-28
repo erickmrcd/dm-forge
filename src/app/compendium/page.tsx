@@ -1,11 +1,25 @@
 import Link from "next/link";
-import { Boxes, FileUp, PackageSearch, ScrollText, ShieldCheck } from "lucide-react";
+import { BookOpen, Boxes, FileUp, Gem, PackageSearch, ScrollText, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { prisma } from "@/lib/prisma";
 
 export const metadata = { title: "Compendium" };
 
 const sections = [
+  {
+    href: "/compendium/spells",
+    label: "Spells",
+    description: "Reviewed spells with structured levels, schools, and provenance.",
+    icon: BookOpen,
+    countKey: "spells",
+  },
+  {
+    href: "/compendium/magic-items",
+    label: "Magic Items",
+    description: "Magic items by category, rarity, attunement, and source.",
+    icon: Gem,
+    countKey: "magicItems",
+  },
   {
     href: "/compendium/monsters",
     label: "Monsters",
@@ -37,20 +51,23 @@ const sections = [
 ] as const;
 
 export default async function CompendiumPage() {
-  const [monsters, conditions, equipment, rules, privateDocuments] = await Promise.all([
-    prisma.monster.count(),
-    prisma.condition.count({ where: { sourceType: "SRD_5_1" } }),
-    prisma.equipment.count({ where: { sourceType: "SRD_5_1" } }),
-    prisma.ruleArticle.count({ where: { sourceType: "SRD_5_1" } }),
-    prisma.sourceDocument.count({ where: { deletedAt: null } }),
-  ]);
-  const counts = { monsters, conditions, equipment, rules };
+  const [monsters, spells, magicItems, conditions, equipment, rules, privateDocuments] =
+    await Promise.all([
+      prisma.monster.count(),
+      prisma.spell.count(),
+      prisma.magicItem.count(),
+      prisma.condition.count({ where: { sourceType: "SRD_5_1" } }),
+      prisma.equipment.count({ where: { sourceType: "SRD_5_1" } }),
+      prisma.ruleArticle.count({ where: { sourceType: "SRD_5_1" } }),
+      prisma.sourceDocument.count({ where: { deletedAt: null } }),
+    ]);
+  const counts = { monsters, spells, magicItems, conditions, equipment, rules };
   return (
     <>
       <PageHeader
         eyebrow="Compendium · Local knowledge"
         title="Compendium"
-        description="SRD references, homebrew creatures, and private monster statblocks extracted locally from documents you provide."
+        description="SRD references and reviewed monsters, spells, and magic items extracted locally from documents you provide."
       />
       <div className="grid grid-2">
         {sections.map((section) => {
@@ -79,7 +96,7 @@ export default async function CompendiumPage() {
           <span className="badge">{privateDocuments} private documents</span>
         </div>
         <h2 className="card-title" style={{ marginTop: "1rem" }}>
-          Import monster PDF
+          Import private content
         </h2>
         <p className="muted small">
           Analyze native-text, scanned, or hybrid PDFs with local extraction and OCR.

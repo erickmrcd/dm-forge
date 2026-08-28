@@ -55,6 +55,73 @@ export const candidateMonsterSchema = z
   })
   .strict();
 
+export const spellSchoolSchema = z.enum([
+  "ABJURATION",
+  "CONJURATION",
+  "DIVINATION",
+  "ENCHANTMENT",
+  "EVOCATION",
+  "ILLUSION",
+  "NECROMANCY",
+  "TRANSMUTATION",
+]);
+
+export const candidateSpellSchema = z
+  .object({
+    name: z.string(),
+    level: z.number().int().nullable(),
+    school: spellSchoolSchema.nullable(),
+    castingTime: z.string(),
+    range: z.string(),
+    verbal: z.boolean(),
+    somatic: z.boolean(),
+    material: z.boolean(),
+    materialDescription: nullableString,
+    componentSourceText: nullableString,
+    duration: z.string(),
+    concentration: z.boolean(),
+    ritual: z.boolean(),
+    description: z.string(),
+    higherLevels: nullableString,
+    classNames: z.array(z.string()),
+  })
+  .strict();
+
+export const magicItemCategorySchema = z.enum([
+  "ARMOR",
+  "POTION",
+  "RING",
+  "ROD",
+  "SCROLL",
+  "STAFF",
+  "WAND",
+  "WEAPON",
+  "WONDROUS_ITEM",
+  "OTHER",
+]);
+
+export const magicItemRaritySchema = z.enum([
+  "COMMON",
+  "UNCOMMON",
+  "RARE",
+  "VERY_RARE",
+  "LEGENDARY",
+  "ARTIFACT",
+  "VARIES",
+  "UNKNOWN",
+]);
+
+export const candidateMagicItemSchema = z
+  .object({
+    name: z.string(),
+    category: magicItemCategorySchema,
+    rarity: magicItemRaritySchema,
+    requiresAttunement: z.boolean(),
+    attunementRequirements: nullableString,
+    description: z.string(),
+  })
+  .strict();
+
 const issueSchema = z.object({
   severity: z.enum(["INVALID", "WARNING"]),
   field: z.string(),
@@ -104,7 +171,7 @@ export const workerCandidateSchema = z.object({
   sourceFragments: z.array(sourceFragmentSchema),
   detectionConfidence: z.number().min(0).max(1),
   ocrConfidence: z.number().min(0).max(1).nullable(),
-  parsedData: candidateMonsterSchema,
+  parsedData: z.union([candidateMonsterSchema, candidateSpellSchema, candidateMagicItemSchema]),
   fieldConfidence: z.record(z.string(), z.number().min(0).max(1)),
   confidence: z.number().min(0).max(1),
   confidenceLevel: z.enum(["HIGH", "MEDIUM", "LOW"]),
@@ -140,6 +207,7 @@ const workerStatsSchema = z.object({
 export const workerResultSchema = z.object({
   schemaVersion: z.literal(1),
   jobId: z.string().min(1),
+  contentType: z.enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS"]).default("MONSTERS"),
   extractorVersion: z.string(),
   parserVersion: z.string(),
   ocrEngine: z.string(),
@@ -151,4 +219,6 @@ export const workerResultSchema = z.object({
 });
 
 export type CandidateMonsterData = z.infer<typeof candidateMonsterSchema>;
+export type CandidateSpellData = z.infer<typeof candidateSpellSchema>;
+export type CandidateMagicItemData = z.infer<typeof candidateMagicItemSchema>;
 export type WorkerResult = z.infer<typeof workerResultSchema>;

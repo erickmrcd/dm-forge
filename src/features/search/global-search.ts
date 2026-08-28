@@ -22,6 +22,8 @@ export async function globalSearch(
     scenes,
     npcs,
     monsters,
+    spells,
+    magicItems,
     encounters,
     puzzles,
     conditions,
@@ -48,6 +50,14 @@ export async function globalSearch(
       take: 20,
     }),
     client.monster.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.spell.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.magicItem.findMany({
       where: { name: { contains: query, mode: "insensitive" } },
       take: 20,
     }),
@@ -114,6 +124,20 @@ export async function globalSearch(
             : "Monster · Homebrew",
       href: monsterHref(item),
       context: `CR ${item.challengeRating}`,
+    })),
+    ...spells.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Spell",
+      href: `/compendium/spells/${item.slug}`,
+      context: `${item.level === 0 ? "Cantrip" : `Level ${item.level}`} · ${item.school.replaceAll("_", " ").toLowerCase()}`,
+    })),
+    ...magicItems.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Magic Item",
+      href: `/compendium/magic-items/${item.slug}`,
+      context: `${item.rarity.replaceAll("_", " ").toLowerCase()} · ${item.category.replaceAll("_", " ").toLowerCase()}`,
     })),
     ...encounters.map((item) => ({
       id: item.id,

@@ -52,6 +52,7 @@ export async function createPdfImportRetryJob(previousJobId: string, reuseExtrac
       ocrLanguage: previous.ocrLanguage,
       retryOfJobId: previous.id,
       reuseExtraction,
+      type: previous.type,
     },
   });
 }

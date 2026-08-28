@@ -13,9 +13,14 @@ Campaign 1 -- * Adventure 1 -- * Chapter 1 -- * Scene
 Global knowledge: Monster, Condition, Equipment, RuleArticle
 Monster source: SRD_5_1 (read-only) | PRIVATE_PDF (reviewed) | HOMEBREW (editable)
 
-SourceBook 1 -- * SourceDocument 1 -- * ImportJob 1 -- * MonsterImportCandidate
+SourceBook 1 -- * SourceDocument 1 -- * ImportJob
+    |                    |                  |-- * MonsterImportCandidate
+    |                    |                  |-- * SpellImportCandidate
+    |                    |                  +-- * MagicItemImportCandidate
     |                    |
     +-- * MonsterSource * -- 1 Monster
+    +-- * SpellSource * ----- 1 Spell
+    +-- * MagicItemSource * - 1 MagicItem
 ```
 
 ## Campaign structure
@@ -39,8 +44,16 @@ Lair actions, regional effects, and spellcasting use the same descriptive JSON e
 - `ImportJob` records the durable processing state, heartbeat, current page, page/candidate counters, OCR metadata, timings, interruption/cancellation, retry linkage, error, and extractor/parser/OCR versions. Retry and reprocessing create a traceable new job for the same document; extraction may be reused explicitly.
 - `MonsterImportCandidate` records source page range, ordered geometric source fragments, extraction method, continuation confidence, unmodified source text, editable parsed JSON, field/overall confidence, validation issues, status, duplicate match, and eventual imported Monster.
 - `MonsterSource` joins a Monster to a book and optional document/page range with ruleset and import method.
+- `SpellImportCandidate` and `MagicItemImportCandidate` mirror the audit/provenance lifecycle without weakening their parsed-data schemas.
+- `SpellSource` and `MagicItemSource` preserve book, optional document, page range, ruleset, and import method. Reprints add source rows rather than silently overwriting an entity.
 
-A job owns its candidates. A candidate must exist before a PDF result can become a Monster. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to the domain model.
+A job owns candidates of its declared type. A candidate must exist before a PDF result can become a Monster, Spell, or Magic Item. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to a domain model.
+
+## Spells and magic items
+
+`Spell.level` is an integer from 0 through 9 and `school` is a fixed enum. V/S/M, concentration, and ritual are booleans; material prose and the original component line remain available. `classNames String[]` is an intentional temporary bridge until v0.2.3 introduces class relations. Description and higher-level prose remain descriptive, not executable rules.
+
+`MagicItem` is separate from general `Equipment`. Category, rarity, and attunement are structured; freeform attunement requirements and description preserve mechanics without trying to automate charges, activation, DCs, damage, or embedded spells.
 
 Deleting a private PDF does not delete the `SourceDocument` row or imported Monsters. It marks the document deleted and removes the local PDF plus per-job filesystem artifacts; source-page opening is then unavailable. Database candidate audit data remains local. Deleting a Monster cascades its provenance rows, while deleting a document reference sets `MonsterSource.sourceDocumentId` to null only if the database row itself is explicitly removed.
 

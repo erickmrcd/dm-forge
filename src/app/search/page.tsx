@@ -20,7 +20,7 @@ export default async function SearchPage({
       <PageHeader
         eyebrow="Tools"
         title="Search"
-        description="Find campaigns, creations, monsters, conditions, equipment, and rules."
+        description="Find campaigns, creations, monsters, spells, magic items, conditions, equipment, and rules."
       />
       <form className="search-form" method="get">
         <input

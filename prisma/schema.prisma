@@ -56,6 +56,43 @@ enum DocumentProcessingStatus {
 
 enum ImportJobType {
   MONSTER_PDF
+  SPELL_PDF
+  MAGIC_ITEM_PDF
+}
+
+enum SpellSchool {
+  ABJURATION
+  CONJURATION
+  DIVINATION
+  ENCHANTMENT
+  EVOCATION
+  ILLUSION
+  NECROMANCY
+  TRANSMUTATION
+}
+
+enum MagicItemCategory {
+  ARMOR
+  POTION
+  RING
+  ROD
+  SCROLL
+  STAFF
+  WAND
+  WEAPON
+  WONDROUS_ITEM
+  OTHER
+}
+
+enum MagicItemRarity {
+  COMMON
+  UNCOMMON
+  RARE
+  VERY_RARE
+  LEGENDARY
+  ARTIFACT
+  VARIES
+  UNKNOWN
 }
 
 enum ImportJobStatus {
@@ -269,19 +306,21 @@ model Monster {
 }
 
 model SourceBook {
-  id             String            @id @default(cuid())
-  slug           String            @unique
-  title          String
-  shortName      String?
-  publisher      String?
-  ruleset        Ruleset
-  language       DocumentLanguage?
-  sourceType     SourceBookType
-  notes          String            @default("")
-  documents      SourceDocument[]
-  monsterSources MonsterSource[]
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  id               String            @id @default(cuid())
+  slug             String            @unique
+  title            String
+  shortName        String?
+  publisher        String?
+  ruleset          Ruleset
+  language         DocumentLanguage?
+  sourceType       SourceBookType
+  notes            String            @default("")
+  documents        SourceDocument[]
+  monsterSources   MonsterSource[]
+  spellSources     SpellSource[]
+  magicItemSources MagicItemSource[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@index([title])
   @@index([ruleset, sourceType])
@@ -303,6 +342,8 @@ model SourceDocument {
   deletedAt        DateTime?
   jobs             ImportJob[]
   monsterSources   MonsterSource[]
+  spellSources     SpellSource[]
+  magicItemSources MagicItemSource[]
   createdAt        DateTime                 @default(now())
   updatedAt        DateTime                 @updatedAt
 
@@ -311,41 +352,43 @@ model SourceDocument {
 }
 
 model ImportJob {
-  id                 String                   @id @default(cuid())
-  sourceDocumentId   String
-  sourceDocument     SourceDocument           @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
-  type               ImportJobType            @default(MONSTER_PDF)
-  status             ImportJobStatus          @default(QUEUED)
-  ocrLanguage        DocumentLanguage         @default(AUTO)
-  totalPages         Int                      @default(0)
-  processedPages     Int                      @default(0)
-  currentPage        Int                      @default(0)
-  nativePages        Int                      @default(0)
-  ocrPages           Int                      @default(0)
-  failedPages        Int                      @default(0)
-  detectedCandidates Int                      @default(0)
-  validCandidates    Int                      @default(0)
-  reviewCandidates   Int                      @default(0)
-  failedCandidates   Int                      @default(0)
-  importedCandidates Int                      @default(0)
-  startedAt          DateTime?
-  completedAt        DateTime?
-  lastHeartbeatAt    DateTime?
-  interruptedAt      DateTime?
-  cancelledAt        DateTime?
-  errorMessage       String?
-  extractorVersion   String?
-  parserVersion      String?
-  ocrEngine          String?
-  ocrVersion         String?
-  pageMetadata       Json                     @default("[]")
-  reuseExtraction    Boolean                  @default(false)
-  retryOfJobId       String?
-  retryOfJob         ImportJob?               @relation("ImportJobRetry", fields: [retryOfJobId], references: [id], onDelete: SetNull)
-  retries            ImportJob[]              @relation("ImportJobRetry")
-  candidates         MonsterImportCandidate[]
-  createdAt          DateTime                 @default(now())
-  updatedAt          DateTime                 @updatedAt
+  id                  String                     @id @default(cuid())
+  sourceDocumentId    String
+  sourceDocument      SourceDocument             @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+  type                ImportJobType              @default(MONSTER_PDF)
+  status              ImportJobStatus            @default(QUEUED)
+  ocrLanguage         DocumentLanguage           @default(AUTO)
+  totalPages          Int                        @default(0)
+  processedPages      Int                        @default(0)
+  currentPage         Int                        @default(0)
+  nativePages         Int                        @default(0)
+  ocrPages            Int                        @default(0)
+  failedPages         Int                        @default(0)
+  detectedCandidates  Int                        @default(0)
+  validCandidates     Int                        @default(0)
+  reviewCandidates    Int                        @default(0)
+  failedCandidates    Int                        @default(0)
+  importedCandidates  Int                        @default(0)
+  startedAt           DateTime?
+  completedAt         DateTime?
+  lastHeartbeatAt     DateTime?
+  interruptedAt       DateTime?
+  cancelledAt         DateTime?
+  errorMessage        String?
+  extractorVersion    String?
+  parserVersion       String?
+  ocrEngine           String?
+  ocrVersion          String?
+  pageMetadata        Json                       @default("[]")
+  reuseExtraction     Boolean                    @default(false)
+  retryOfJobId        String?
+  retryOfJob          ImportJob?                 @relation("ImportJobRetry", fields: [retryOfJobId], references: [id], onDelete: SetNull)
+  retries             ImportJob[]                @relation("ImportJobRetry")
+  candidates          MonsterImportCandidate[]
+  spellCandidates     SpellImportCandidate[]
+  magicItemCandidates MagicItemImportCandidate[]
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
 
   @@index([sourceDocumentId])
   @@index([status])
@@ -354,33 +397,198 @@ model ImportJob {
 }
 
 model MonsterImportCandidate {
-  id                 String           @id @default(cuid())
-  importJobId        String
-  importJob          ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
-  sourcePageStart    Int
-  sourcePageEnd      Int
-  extractionMethod   ExtractionMethod
-  rawText            String
-  sourceFragments    Json             @default("[]")
-  parsedData         Json
-  fieldConfidence    Json             @default("{}")
-  confidence         Decimal          @db.Decimal(5, 4)
-  confidenceLevel    ConfidenceLevel
-  continuationConfidence Decimal?      @db.Decimal(5, 4)
-  status             CandidateStatus  @default(DETECTED)
-  validationErrors   Json             @default("[]")
-  warnings           Json             @default("[]")
-  duplicateMonsterId String?
-  duplicateMonster   Monster?         @relation("CandidateDuplicate", fields: [duplicateMonsterId], references: [id], onDelete: SetNull)
-  importedMonsterId  String?
-  importedMonster    Monster?         @relation("CandidateImported", fields: [importedMonsterId], references: [id], onDelete: SetNull)
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateMonsterId     String?
+  duplicateMonster       Monster?         @relation("CandidateDuplicate", fields: [duplicateMonsterId], references: [id], onDelete: SetNull)
+  importedMonsterId      String?
+  importedMonster        Monster?         @relation("CandidateImported", fields: [importedMonsterId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
 
   @@index([importJobId, status])
   @@index([confidenceLevel])
   @@index([duplicateMonsterId])
   @@index([importedMonsterId])
+}
+
+model Spell {
+  id                  String                 @id @default(cuid())
+  slug                String                 @unique
+  normalizedName      String                 @default("")
+  name                String
+  level               Int
+  school              SpellSchool
+  castingTime         String
+  range               String
+  verbal              Boolean                @default(false)
+  somatic             Boolean                @default(false)
+  material            Boolean                @default(false)
+  materialDescription String?
+  componentSourceText String?
+  duration            String
+  concentration       Boolean                @default(false)
+  ritual              Boolean                @default(false)
+  description         String
+  higherLevels        String?
+  classNames          String[]               @default([])
+  sourceType          SourceType             @default(PRIVATE_PDF)
+  sourceReference     String                 @default("")
+  ruleset             Ruleset                @default(DND_5E_2014)
+  sources             SpellSource[]
+  duplicateCandidates SpellImportCandidate[] @relation("SpellCandidateDuplicate")
+  importedCandidates  SpellImportCandidate[] @relation("SpellCandidateImported")
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@index([name])
+  @@index([level])
+  @@index([school])
+  @@index([ruleset])
+  @@index([normalizedName, ruleset])
+}
+
+model SpellImportCandidate {
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateSpellId       String?
+  duplicateSpell         Spell?           @relation("SpellCandidateDuplicate", fields: [duplicateSpellId], references: [id], onDelete: SetNull)
+  importedSpellId        String?
+  importedSpell          Spell?           @relation("SpellCandidateImported", fields: [importedSpellId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([confidenceLevel])
+  @@index([duplicateSpellId])
+  @@index([importedSpellId])
+}
+
+model SpellSource {
+  id               String          @id @default(cuid())
+  spellId          String
+  spell            Spell           @relation(fields: [spellId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([spellId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
+}
+
+model MagicItem {
+  id                     String                     @id @default(cuid())
+  slug                   String                     @unique
+  normalizedName         String                     @default("")
+  name                   String
+  category               MagicItemCategory
+  rarity                 MagicItemRarity
+  requiresAttunement     Boolean                    @default(false)
+  attunementRequirements String?
+  description            String
+  sourceType             SourceType                 @default(PRIVATE_PDF)
+  sourceReference        String                     @default("")
+  ruleset                Ruleset                    @default(DND_5E_2014)
+  sources                MagicItemSource[]
+  duplicateCandidates    MagicItemImportCandidate[] @relation("MagicItemCandidateDuplicate")
+  importedCandidates     MagicItemImportCandidate[] @relation("MagicItemCandidateImported")
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @updatedAt
+
+  @@index([name])
+  @@index([category])
+  @@index([rarity])
+  @@index([ruleset])
+  @@index([normalizedName, ruleset])
+}
+
+model MagicItemImportCandidate {
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateMagicItemId   String?
+  duplicateMagicItem     MagicItem?       @relation("MagicItemCandidateDuplicate", fields: [duplicateMagicItemId], references: [id], onDelete: SetNull)
+  importedMagicItemId    String?
+  importedMagicItem      MagicItem?       @relation("MagicItemCandidateImported", fields: [importedMagicItemId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([confidenceLevel])
+  @@index([duplicateMagicItemId])
+  @@index([importedMagicItemId])
+}
+
+model MagicItemSource {
+  id               String          @id @default(cuid())
+  magicItemId      String
+  magicItem        MagicItem       @relation(fields: [magicItemId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([magicItemId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
 }
 
 model MonsterSource {
