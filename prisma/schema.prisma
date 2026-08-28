@@ -60,6 +60,32 @@ enum ImportJobType {
   MAGIC_ITEM_PDF
   CHARACTER_CLASS_PDF
   FEAT_PDF
+  SPECIES_PDF
+  BACKGROUND_PDF
+}
+
+enum SpeciesSize {
+  TINY
+  SMALL
+  MEDIUM
+  LARGE
+  HUGE
+  GARGANTUAN
+}
+
+enum SpeciesVariantType {
+  SUBRACE
+  VARIANT
+  LINEAGE
+  OTHER
+}
+
+enum BackgroundCharacteristicType {
+  PERSONALITY_TRAIT
+  IDEAL
+  BOND
+  FLAW
+  OTHER
 }
 
 enum SpellSchool {
@@ -308,24 +334,27 @@ model Monster {
 }
 
 model SourceBook {
-  id               String            @id @default(cuid())
-  slug             String            @unique
-  title            String
-  shortName        String?
-  publisher        String?
-  ruleset          Ruleset
-  language         DocumentLanguage?
-  sourceType       SourceBookType
-  notes            String            @default("")
-  documents        SourceDocument[]
-  monsterSources   MonsterSource[]
-  spellSources     SpellSource[]
-  magicItemSources MagicItemSource[]
-  classSources     ClassSource[]
-  subclassSources  SubclassSource[]
-  featSources      FeatSource[]
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  id                String                 @id @default(cuid())
+  slug              String                 @unique
+  title             String
+  shortName         String?
+  publisher         String?
+  ruleset           Ruleset
+  language          DocumentLanguage?
+  sourceType        SourceBookType
+  notes             String                 @default("")
+  documents         SourceDocument[]
+  monsterSources    MonsterSource[]
+  spellSources      SpellSource[]
+  magicItemSources  MagicItemSource[]
+  classSources      ClassSource[]
+  subclassSources   SubclassSource[]
+  featSources       FeatSource[]
+  speciesSources    SpeciesSource[]
+  variantSources    SpeciesVariantSource[]
+  backgroundSources BackgroundSource[]
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
 
   @@index([title])
   @@index([ruleset, sourceType])
@@ -352,9 +381,15 @@ model SourceDocument {
   classSources           ClassSource[]
   subclassSources        SubclassSource[]
   featSources            FeatSource[]
+  speciesSources         SpeciesSource[]
+  variantSources         SpeciesVariantSource[]
+  backgroundSources      BackgroundSource[]
   classFeatures          ClassFeature[]
   subclassFeatures       SubclassFeature[]
   classProgressionLevels ClassProgressionLevel[]
+  speciesTraits          SpeciesTrait[]
+  speciesVariantTraits   SpeciesVariantTrait[]
+  backgroundFeatures     BackgroundFeature[]
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
 
@@ -363,50 +398,56 @@ model SourceDocument {
 }
 
 model ImportJob {
-  id                  String                     @id @default(cuid())
-  sourceDocumentId    String
-  sourceDocument      SourceDocument             @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
-  type                ImportJobType              @default(MONSTER_PDF)
-  status              ImportJobStatus            @default(QUEUED)
-  ocrLanguage         DocumentLanguage           @default(AUTO)
-  totalPages          Int                        @default(0)
-  processedPages      Int                        @default(0)
-  currentPage         Int                        @default(0)
-  nativePages         Int                        @default(0)
-  ocrPages            Int                        @default(0)
-  failedPages         Int                        @default(0)
-  detectedCandidates  Int                        @default(0)
-  validCandidates     Int                        @default(0)
-  reviewCandidates    Int                        @default(0)
-  failedCandidates    Int                        @default(0)
-  importedCandidates  Int                        @default(0)
-  startedAt           DateTime?
-  completedAt         DateTime?
-  lastHeartbeatAt     DateTime?
-  interruptedAt       DateTime?
-  cancelledAt         DateTime?
-  errorMessage        String?
-  extractorVersion    String?
-  parserVersion       String?
-  ocrEngine           String?
-  ocrVersion          String?
-  pageMetadata        Json                       @default("[]")
-  reuseExtraction     Boolean                    @default(false)
-  retryOfJobId        String?
-  retryOfJob          ImportJob?                 @relation("ImportJobRetry", fields: [retryOfJobId], references: [id], onDelete: SetNull)
-  retries             ImportJob[]                @relation("ImportJobRetry")
-  candidates          MonsterImportCandidate[]
-  spellCandidates     SpellImportCandidate[]
-  magicItemCandidates MagicItemImportCandidate[]
-  classCandidates     ClassImportCandidate[]
-  featCandidates      FeatImportCandidate[]
-  detectedClasses     Int                        @default(0)
-  detectedSubclasses  Int                        @default(0)
-  detectedFeatures    Int                        @default(0)
-  progressionRows     Int                        @default(0)
-  warningCount        Int                        @default(0)
-  createdAt           DateTime                   @default(now())
-  updatedAt           DateTime                   @updatedAt
+  id                   String                      @id @default(cuid())
+  sourceDocumentId     String
+  sourceDocument       SourceDocument              @relation(fields: [sourceDocumentId], references: [id], onDelete: Cascade)
+  type                 ImportJobType               @default(MONSTER_PDF)
+  status               ImportJobStatus             @default(QUEUED)
+  ocrLanguage          DocumentLanguage            @default(AUTO)
+  totalPages           Int                         @default(0)
+  processedPages       Int                         @default(0)
+  currentPage          Int                         @default(0)
+  nativePages          Int                         @default(0)
+  ocrPages             Int                         @default(0)
+  failedPages          Int                         @default(0)
+  detectedCandidates   Int                         @default(0)
+  validCandidates      Int                         @default(0)
+  reviewCandidates     Int                         @default(0)
+  failedCandidates     Int                         @default(0)
+  importedCandidates   Int                         @default(0)
+  startedAt            DateTime?
+  completedAt          DateTime?
+  lastHeartbeatAt      DateTime?
+  interruptedAt        DateTime?
+  cancelledAt          DateTime?
+  errorMessage         String?
+  extractorVersion     String?
+  parserVersion        String?
+  ocrEngine            String?
+  ocrVersion           String?
+  pageMetadata         Json                        @default("[]")
+  reuseExtraction      Boolean                     @default(false)
+  retryOfJobId         String?
+  retryOfJob           ImportJob?                  @relation("ImportJobRetry", fields: [retryOfJobId], references: [id], onDelete: SetNull)
+  retries              ImportJob[]                 @relation("ImportJobRetry")
+  candidates           MonsterImportCandidate[]
+  spellCandidates      SpellImportCandidate[]
+  magicItemCandidates  MagicItemImportCandidate[]
+  classCandidates      ClassImportCandidate[]
+  featCandidates       FeatImportCandidate[]
+  speciesCandidates    SpeciesImportCandidate[]
+  backgroundCandidates BackgroundImportCandidate[]
+  detectedClasses      Int                         @default(0)
+  detectedSubclasses   Int                         @default(0)
+  detectedSpecies      Int                         @default(0)
+  detectedVariants     Int                         @default(0)
+  detectedBackgrounds  Int                         @default(0)
+  detectedFeatures     Int                         @default(0)
+  characteristicTables Int                         @default(0)
+  progressionRows      Int                         @default(0)
+  warningCount         Int                         @default(0)
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
 
   @@index([sourceDocumentId])
   @@index([status])
@@ -547,12 +588,262 @@ model Feat {
   sources             FeatSource[]
   duplicateCandidates FeatImportCandidate[] @relation("FeatCandidateDuplicate")
   importedCandidates  FeatImportCandidate[] @relation("FeatCandidateImported")
+  originBackgrounds   Background[]          @relation("BackgroundOriginFeat")
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
 
   @@index([name])
   @@index([ruleset])
   @@index([normalizedName, ruleset])
+}
+
+model Species {
+  id                        String                   @id @default(cuid())
+  slug                      String                   @unique
+  normalizedName            String                   @default("")
+  name                      String
+  description               String?
+  sourceEntityTerm          String?
+  size                      SpeciesSize?
+  sizeOptions               SpeciesSize[]            @default([])
+  sizeSourceText            String?
+  speed                     String?
+  walkSpeed                 Int?
+  flySpeed                  Int?
+  swimSpeed                 Int?
+  climbSpeed                Int?
+  creatureType              String?
+  typicalAlignment          String?
+  ageDescription            String?
+  languages                 String[]                 @default([])
+  languageChoiceCount       Int?
+  languageChoiceDescription String?
+  abilityScoreBonuses       Json                     @default("[]")
+  abilityScoreSourceText    String?
+  sourceType                SourceType               @default(PRIVATE_PDF)
+  sourceReference           String                   @default("")
+  ruleset                   Ruleset                  @default(DND_5E_2014)
+  traits                    SpeciesTrait[]
+  variants                  SpeciesVariant[]
+  sources                   SpeciesSource[]
+  duplicateCandidates       SpeciesImportCandidate[] @relation("SpeciesCandidateDuplicate")
+  importedCandidates        SpeciesImportCandidate[] @relation("SpeciesCandidateImported")
+  candidateParentMatches    SpeciesImportCandidate[] @relation("SpeciesCandidateParentMatch")
+  createdAt                 DateTime                 @default(now())
+  updatedAt                 DateTime                 @updatedAt
+
+  @@index([name])
+  @@index([ruleset])
+  @@index([size])
+  @@index([normalizedName, ruleset])
+}
+
+model SpeciesTrait {
+  id               String          @id @default(cuid())
+  speciesId        String
+  species          Species         @relation(fields: [speciesId], references: [id], onDelete: Restrict)
+  name             String
+  description      String
+  order            Int
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([speciesId, order])
+  @@index([speciesId])
+  @@index([sourceDocumentId])
+}
+
+model SpeciesVariant {
+  id                     String                   @id @default(cuid())
+  speciesId              String
+  species                Species                  @relation(fields: [speciesId], references: [id], onDelete: Restrict)
+  slug                   String                   @unique
+  normalizedName         String                   @default("")
+  name                   String
+  variantType            SpeciesVariantType       @default(OTHER)
+  sourceEntityTerm       String?
+  description            String?
+  abilityScoreBonuses    Json                     @default("[]")
+  abilityScoreSourceText String?
+  sourceType             SourceType               @default(PRIVATE_PDF)
+  sourceReference        String                   @default("")
+  ruleset                Ruleset                  @default(DND_5E_2014)
+  traits                 SpeciesVariantTrait[]
+  sources                SpeciesVariantSource[]
+  duplicateCandidates    SpeciesImportCandidate[] @relation("SpeciesVariantCandidateDuplicate")
+  importedCandidates     SpeciesImportCandidate[] @relation("SpeciesVariantCandidateImported")
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+
+  @@index([speciesId])
+  @@index([name])
+  @@index([ruleset])
+  @@index([speciesId, normalizedName, ruleset])
+}
+
+model SpeciesVariantTrait {
+  id               String          @id @default(cuid())
+  speciesVariantId String
+  speciesVariant   SpeciesVariant  @relation(fields: [speciesVariantId], references: [id], onDelete: Restrict)
+  name             String
+  description      String
+  order            Int
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([speciesVariantId, order])
+  @@index([speciesVariantId])
+  @@index([sourceDocumentId])
+}
+
+model Background {
+  id                        String                          @id @default(cuid())
+  slug                      String                          @unique
+  normalizedName            String                          @default("")
+  name                      String
+  description               String?
+  skillProficiencies        String[]                        @default([])
+  toolProficiencies         String[]                        @default([])
+  languages                 String[]                        @default([])
+  languageChoiceCount       Int?
+  languageChoiceDescription String?
+  equipmentDescription      String?
+  equipmentEntries          Json                            @default("[]")
+  startingGold              String?
+  abilityScoreOptions       Json                            @default("[]")
+  originFeatId              String?
+  originFeat                Feat?                           @relation("BackgroundOriginFeat", fields: [originFeatId], references: [id], onDelete: SetNull)
+  originFeatText            String?
+  sourceType                SourceType                      @default(PRIVATE_PDF)
+  sourceReference           String                          @default("")
+  ruleset                   Ruleset                         @default(DND_5E_2014)
+  features                  BackgroundFeature[]
+  characteristicTables      BackgroundCharacteristicTable[]
+  sources                   BackgroundSource[]
+  duplicateCandidates       BackgroundImportCandidate[]     @relation("BackgroundCandidateDuplicate")
+  importedCandidates        BackgroundImportCandidate[]     @relation("BackgroundCandidateImported")
+  createdAt                 DateTime                        @default(now())
+  updatedAt                 DateTime                        @updatedAt
+
+  @@index([name])
+  @@index([ruleset])
+  @@index([normalizedName, ruleset])
+  @@index([originFeatId])
+}
+
+model BackgroundFeature {
+  id               String          @id @default(cuid())
+  backgroundId     String
+  background       Background      @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
+  name             String
+  description      String
+  order            Int
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([backgroundId, order])
+  @@index([backgroundId])
+  @@index([sourceDocumentId])
+}
+
+model BackgroundCharacteristicTable {
+  id            String                       @id @default(cuid())
+  backgroundId  String
+  background    Background                   @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
+  type          BackgroundCharacteristicType
+  title         String
+  dieExpression String?
+  entries       Json                         @default("[]")
+  order         Int
+  createdAt     DateTime                     @default(now())
+  updatedAt     DateTime                     @updatedAt
+
+  @@unique([backgroundId, order])
+  @@index([backgroundId])
+  @@index([type])
+}
+
+model SpeciesImportCandidate {
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  candidateKind          String
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateSpeciesId     String?
+  duplicateSpecies       Species?         @relation("SpeciesCandidateDuplicate", fields: [duplicateSpeciesId], references: [id], onDelete: SetNull)
+  duplicateVariantId     String?
+  duplicateVariant       SpeciesVariant?  @relation("SpeciesVariantCandidateDuplicate", fields: [duplicateVariantId], references: [id], onDelete: SetNull)
+  matchedParentSpeciesId String?
+  matchedParentSpecies   Species?         @relation("SpeciesCandidateParentMatch", fields: [matchedParentSpeciesId], references: [id], onDelete: SetNull)
+  importedSpeciesId      String?
+  importedSpecies        Species?         @relation("SpeciesCandidateImported", fields: [importedSpeciesId], references: [id], onDelete: SetNull)
+  importedVariantId      String?
+  importedVariant        SpeciesVariant?  @relation("SpeciesVariantCandidateImported", fields: [importedVariantId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([candidateKind])
+  @@index([confidenceLevel])
+  @@index([duplicateSpeciesId])
+  @@index([duplicateVariantId])
+  @@index([matchedParentSpeciesId])
+}
+
+model BackgroundImportCandidate {
+  id                     String           @id @default(cuid())
+  importJobId            String
+  importJob              ImportJob        @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  sourcePageStart        Int
+  sourcePageEnd          Int
+  extractionMethod       ExtractionMethod
+  rawText                String
+  sourceFragments        Json             @default("[]")
+  parsedData             Json
+  fieldConfidence        Json             @default("{}")
+  confidence             Decimal          @db.Decimal(5, 4)
+  confidenceLevel        ConfidenceLevel
+  continuationConfidence Decimal?         @db.Decimal(5, 4)
+  status                 CandidateStatus  @default(DETECTED)
+  validationErrors       Json             @default("[]")
+  warnings               Json             @default("[]")
+  parserVersion          String?
+  duplicateBackgroundId  String?
+  duplicateBackground    Background?      @relation("BackgroundCandidateDuplicate", fields: [duplicateBackgroundId], references: [id], onDelete: SetNull)
+  importedBackgroundId   String?
+  importedBackground     Background?      @relation("BackgroundCandidateImported", fields: [importedBackgroundId], references: [id], onDelete: SetNull)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([importJobId, status])
+  @@index([confidenceLevel])
+  @@index([duplicateBackgroundId])
+  @@index([importedBackgroundId])
 }
 
 model ClassImportCandidate {
@@ -681,6 +972,66 @@ model FeatSource {
   createdAt        DateTime        @default(now())
 
   @@index([featId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
+}
+
+model SpeciesSource {
+  id               String          @id @default(cuid())
+  speciesId        String
+  species          Species         @relation(fields: [speciesId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([speciesId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
+}
+
+model SpeciesVariantSource {
+  id               String          @id @default(cuid())
+  speciesVariantId String
+  speciesVariant   SpeciesVariant  @relation(fields: [speciesVariantId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([speciesVariantId])
+  @@index([sourceBookId])
+  @@index([sourceDocumentId])
+  @@index([ruleset])
+}
+
+model BackgroundSource {
+  id               String          @id @default(cuid())
+  backgroundId     String
+  background       Background      @relation(fields: [backgroundId], references: [id], onDelete: Cascade)
+  sourceBookId     String
+  sourceBook       SourceBook      @relation(fields: [sourceBookId], references: [id], onDelete: Restrict)
+  sourceDocumentId String?
+  sourceDocument   SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  pageStart        Int?
+  pageEnd          Int?
+  ruleset          Ruleset
+  importMethod     ImportMethod
+  createdAt        DateTime        @default(now())
+
+  @@index([backgroundId])
   @@index([sourceBookId])
   @@index([sourceDocumentId])
   @@index([ruleset])

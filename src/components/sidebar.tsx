@@ -42,6 +42,8 @@ const groups = [
       { href: "/compendium/classes", label: "Classes", icon: BookOpen },
       { href: "/compendium/subclasses", label: "Subclasses", icon: ScrollText },
       { href: "/compendium/feats", label: "Feats", icon: ShieldCheck },
+      { href: "/compendium/species", label: "Species", icon: Drama },
+      { href: "/compendium/backgrounds", label: "Backgrounds", icon: ScrollText },
       { href: "/compendium/conditions", label: "Conditions", icon: ShieldCheck },
       { href: "/compendium/equipment", label: "Equipment", icon: PackageSearch },
       { href: "/compendium/rules", label: "Rules", icon: ScrollText },

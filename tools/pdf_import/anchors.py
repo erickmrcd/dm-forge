@@ -139,6 +139,79 @@ FEAT_FIELD_ANCHORS = {
     "repeatable": ("repeatable", "repeatable feat", "repetible", "dote repetible"),
 }
 
+SPECIES_ENTITY_ANCHORS = ("species", "especie", "race", "raza")
+
+SPECIES_FIELD_ANCHORS = {
+    "age": ("age", "edad"),
+    "alignment": ("alignment", "alineamiento"),
+    "size": ("size", "tamano"),
+    "speed": ("speed", "velocidad"),
+    "languages": ("languages", "language", "idiomas", "idioma"),
+    "creatureType": ("creature type", "tipo de criatura"),
+    "abilityScores": (
+        "ability score increase",
+        "ability score increases",
+        "ability scores",
+        "aumento de caracteristica",
+        "aumentos de caracteristica",
+        "puntuaciones de caracteristica",
+    ),
+    "traits": (
+        "species traits",
+        "racial traits",
+        "race traits",
+        "traits",
+        "rasgos de especie",
+        "rasgos raciales",
+        "rasgos",
+    ),
+}
+
+SPECIES_VARIANT_ANCHORS = {
+    "SUBRACE": ("subrace", "subraza"),
+    "VARIANT": ("variant", "variante"),
+    "LINEAGE": ("lineage", "linaje"),
+    "OTHER": ("heritage", "herencia"),
+}
+
+BACKGROUND_ENTITY_ANCHORS = ("background", "trasfondo")
+
+BACKGROUND_FIELD_ANCHORS = {
+    "skills": (
+        "skill proficiencies",
+        "skill proficiency",
+        "competencias con habilidades",
+        "competencia con habilidades",
+    ),
+    "tools": (
+        "tool proficiencies",
+        "tool proficiency",
+        "competencias con herramientas",
+        "competencia con herramientas",
+    ),
+    "languages": ("languages", "language", "idiomas", "idioma"),
+    "equipment": ("equipment", "equipo"),
+    "feature": ("feature", "features", "rasgo", "rasgos"),
+    "suggestedCharacteristics": (
+        "suggested characteristics",
+        "caracteristicas sugeridas",
+    ),
+    "abilityScores": (
+        "ability scores",
+        "ability score options",
+        "puntuaciones de caracteristica",
+        "opciones de caracteristica",
+    ),
+    "originFeat": ("origin feat", "dote de origen"),
+}
+
+BACKGROUND_TABLE_ANCHORS = {
+    "PERSONALITY_TRAIT": ("personality traits", "rasgos de personalidad"),
+    "IDEAL": ("ideals", "ideal", "ideales"),
+    "BOND": ("bonds", "bond", "vinculos", "vinculo"),
+    "FLAW": ("flaws", "flaw", "defectos", "defecto"),
+}
+
 
 def starts_with_anchor(value: str, anchors: tuple[str, ...]) -> bool:
     normalized = plain(value).strip()

@@ -28,6 +28,20 @@ const sections = [
     countKey: "feats",
   },
   {
+    href: "/compendium/species",
+    label: "Species",
+    description: "Ruleset-aware Species, Races, Variants, and descriptive traits.",
+    icon: Boxes,
+    countKey: "species",
+  },
+  {
+    href: "/compendium/backgrounds",
+    label: "Backgrounds",
+    description: "Proficiencies, features, Origin Feats, equipment, and characteristic tables.",
+    icon: ScrollText,
+    countKey: "backgrounds",
+  },
+  {
     href: "/compendium/spells",
     label: "Spells",
     description: "Reviewed spells with structured levels, schools, and provenance.",
@@ -79,6 +93,8 @@ export default async function CompendiumPage() {
     classes,
     subclasses,
     feats,
+    species,
+    backgrounds,
     conditions,
     equipment,
     rules,
@@ -90,6 +106,8 @@ export default async function CompendiumPage() {
     prisma.characterClass.count(),
     prisma.subclass.count(),
     prisma.feat.count(),
+    prisma.species.count(),
+    prisma.background.count(),
     prisma.condition.count({ where: { sourceType: "SRD_5_1" } }),
     prisma.equipment.count({ where: { sourceType: "SRD_5_1" } }),
     prisma.ruleArticle.count({ where: { sourceType: "SRD_5_1" } }),
@@ -102,6 +120,8 @@ export default async function CompendiumPage() {
     classes,
     subclasses,
     feats,
+    species,
+    backgrounds,
     conditions,
     equipment,
     rules,
@@ -111,7 +131,7 @@ export default async function CompendiumPage() {
       <PageHeader
         eyebrow="Compendium · Local knowledge"
         title="Compendium"
-        description="SRD references and reviewed monsters, spells, magic items, classes, subclasses, and feats extracted locally from documents you provide."
+        description="SRD references and reviewed monsters, spells, magic items, character options, Species, and Backgrounds extracted locally from documents you provide."
       />
       <div className="grid grid-2">
         {sections.map((section) => {

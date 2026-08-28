@@ -35,6 +35,29 @@ ImportJob 1 -- * ClassImportCandidate
           1 -- * FeatImportCandidate
 ```
 
+```text
+Species 1 -- * SpeciesTrait
+        1 -- * SpeciesVariant 1 -- * SpeciesVariantTrait
+        1 -- * SpeciesSource
+SpeciesVariant 1 -- * SpeciesVariantSource
+
+Background 1 -- * BackgroundFeature
+           1 -- * BackgroundCharacteristicTable
+           1 -- * BackgroundSource
+           * -- 0..1 Feat (unambiguous same-ruleset Origin Feat only)
+
+ImportJob 1 -- * SpeciesImportCandidate
+          1 -- * BackgroundImportCandidate
+```
+
+## Species and Backgrounds
+
+`Species` is the neutral internal name for both 2014 Race/Raza and later Species/Especie records. `sourceEntityTerm` preserves meaningful source terminology without changing source prose. Fixed, commonly filtered facts such as size and standard movement modes are optional columns. Heterogeneous rules remain descriptive `SpeciesTrait` rows. `SpeciesVariant` represents Subrace, Variant, Lineage, or other heritage terminology without copying inherited Species traits.
+
+`Background` supports both 2014 proficiencies/features/Suggested Characteristics and 2024 ability-score options/Origin Feat references. Skill, tool, and language names are strings rather than foreign keys. Equipment remains source text plus optional structured JSON. An Origin Feat relation is stored only for one normalized-name match in the same ruleset; otherwise `originFeatText` remains authoritative. Characteristic tables store a typed category, optional die expression, and ordered `{ roll?, text }` JSON entries for future Run Mode use without implementing a roller now.
+
+Trait and feature rows keep optional document/page provenance. Entity source relations point to `SourceBook` and optionally `SourceDocument`; document deletion sets the document link to null and preserves the imported reference. Restrictive ownership foreign keys require callers to remove traits, variants, features, and tables deliberately before deleting their parent.
+
 ## Campaign structure
 
 A `Campaign` owns reusable `Npc` records and contains `Adventure` records. An Adventure has a lifecycle status and optional recommended level range. Ordered `Chapter` records contain ordered `Scene` records. The database enforces unique order numbers within each parent.

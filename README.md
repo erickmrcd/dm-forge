@@ -12,6 +12,8 @@ Version 0.2.2 reuses the same private document pipeline for D&D 5e spells and ma
 
 Version 0.2.3 adds DM-facing reference compendia for Classes, Subclasses, and Feats. The private PDF pipeline now includes a stateful class-section parser, coordinate-aware progression tables, feature/subclass hierarchy, standalone subclass parent matching, hierarchical Review, atomic approval, and granular page provenance. It remains a reference tool, not a character builder or level-up engine.
 
+Version 0.2.4 adds ruleset-aware Species, Species Variants, and Background references. The shared private PDF pipeline recognizes both Race/Species terminology, parses inherited Variant hierarchies and standalone Variants, models 2014 and 2024 Background differences, and preserves Suggested Characteristics as structured roll/text tables. These records remain descriptive Compendium data for the DM; this release does not add a character builder.
+
 ## Stack
 
 - Node.js 24 LTS recommended (22.12+ supported)
@@ -83,7 +85,7 @@ tests/              Unit and PostgreSQL integration tests
 docs/               Architecture and domain documentation
 ```
 
-See [architecture](docs/architecture.md), [domain model](docs/domain-model.md), [SRD compendium](docs/srd-compendium.md), [private PDF import](docs/pdf-import.md), [spell compendium](docs/spell-compendium.md), [magic-item compendium](docs/magic-item-compendium.md), [class compendium](docs/class-compendium.md), and [feat compendium](docs/feat-compendium.md) for design details.
+See [architecture](docs/architecture.md), [domain model](docs/domain-model.md), [SRD compendium](docs/srd-compendium.md), [private PDF import](docs/pdf-import.md), [spell compendium](docs/spell-compendium.md), [magic-item compendium](docs/magic-item-compendium.md), [class compendium](docs/class-compendium.md), [feat compendium](docs/feat-compendium.md), [Species compendium](docs/species-compendium.md), and [Background compendium](docs/background-compendium.md) for design details.
 
 The `pnpm.overrides` entry pins `deepmerge-ts` to its patched 8.x line because Prisma CLI 7.10 otherwise resolves a version affected by GHSA-ggr8-5vv4-36mx.
 
@@ -93,4 +95,4 @@ Some compendium data is adapted from the System Reference Document 5.1 and used 
 
 ## Current limits
 
-There is no authentication, multiplayer collaboration, VTT, combat tracker, automated rules engine, encounter difficulty calculator, party/character builder, character sheets, level-up automation, Run Mode, Adventure Graph, bundled proprietary rulebook content, cloud document storage, scraping, or AI. PDF extraction is deliberately optimized for D&D 5e monsters, spells, magic items, classes/subclasses, and feats in common English and Spanish layouts. Extremely ornamented layouts, low-resolution scans, unusual translations, complex tables, and non-standard blocks can require Review correction. Rules prose and character options remain descriptive rather than executable. The bundled data is a verified SRD 5.1 subset rather than the whole document. Equipment remains distinct from Magic Items.
+There is no authentication, multiplayer collaboration, VTT, combat tracker, automated rules engine, encounter difficulty calculator, party/character builder, character sheets, level-up automation, Run Mode, Adventure Graph, bundled proprietary rulebook content, cloud document storage, scraping, or AI. PDF extraction is deliberately optimized for D&D 5e monsters, spells, magic items, classes/subclasses, feats, Species/Races, Variants/Subraces, and Backgrounds in common English and Spanish layouts. Extremely ornamented layouts, low-resolution scans, unusual translations, complex tables, and non-standard blocks can require Review correction. Rules prose, traits, and character options remain descriptive rather than executable. The bundled data is a verified SRD 5.1 subset rather than the whole document. Equipment remains distinct from Magic Items.

@@ -215,7 +215,11 @@ The job UI shows current stage/page, elapsed time, heartbeat, native/OCR counts,
 
 ## Typed content adapters
 
-The upload form requires an explicit content type: Monsters, Spells, Magic Items, Classes / Subclasses, or Feats. After normalized layout, the job runs only that adapter. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
+The upload form requires an explicit content type: Monsters, Spells, Magic Items, Classes / Subclasses, Feats, Species, or Backgrounds. After normalized layout, the job runs only that adapter. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
+
+Species detection combines Race/Raza/Species/Especie terminology with Size, Speed, Languages, Traits, layout, and document sequence. It keeps up to eight adjacent pages, starts a new candidate when another anchored Species begins, and treats parent-bearing standalone Variant/Subrace sections as their own candidates. Background detection combines Background/Trasfondo with 2014 and 2024 field anchors, continues through feature and Suggested Characteristics pages, and stops when another anchored Background begins. All English/Spanish vocabulary is centralized in `anchors.py`.
+
+Background characteristic tables reuse the coordinate-based row grouping used by class progression. The Background parser recognizes Personality Traits, Ideals, Bonds, and Flaws, retaining optional die expressions and ordered `{ roll?, text }` entries. OCR row association is conservative; empty or malformed tables generate Review warnings rather than invented entries.
 
 Spell parsing structures level, school, V/S/M, concentration, ritual, higher levels, and optional class-name text. Magic-item parsing structures category, rarity, attunement, optional attunement requirements, and description. Both preserve `rawText`, parser version, field confidence, page geometry, and multipage provenance. Reprocessing can reuse extraction for a different explicit content type.
 

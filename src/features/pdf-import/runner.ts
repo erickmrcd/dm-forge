@@ -19,12 +19,16 @@ function workerContentType(type: ImportJob["type"]) {
   if (type === "MAGIC_ITEM_PDF") return "MAGIC_ITEMS" as const;
   if (type === "CHARACTER_CLASS_PDF") return "CHARACTER_CLASSES" as const;
   if (type === "FEAT_PDF") return "FEATS" as const;
+  if (type === "SPECIES_PDF") return "SPECIES" as const;
+  if (type === "BACKGROUND_PDF") return "BACKGROUNDS" as const;
   return "MONSTERS" as const;
 }
 
 function candidateName(parsed: WorkerResult["candidates"][number]["parsedData"]): string {
   if ("candidateKind" in parsed) {
-    return parsed.candidateKind === "CLASS" ? parsed.name : parsed.subclass.name;
+    if (parsed.candidateKind === "CLASS" || parsed.candidateKind === "SPECIES") return parsed.name;
+    if (parsed.candidateKind === "SUBCLASS") return parsed.subclass.name;
+    return parsed.variant.name;
   }
   return parsed.name;
 }
@@ -34,6 +38,14 @@ function candidateParentName(
 ): string | null {
   return "candidateKind" in parsed && parsed.candidateKind === "SUBCLASS"
     ? parsed.parentClassName
+    : null;
+}
+
+function candidateParentSpeciesName(
+  parsed: WorkerResult["candidates"][number]["parsedData"],
+): string | null {
+  return "candidateKind" in parsed && parsed.candidateKind === "VARIANT"
+    ? parsed.parentSpeciesName
     : null;
 }
 
@@ -68,7 +80,11 @@ async function synchronizeProgress(jobId: string, progressPath: string): Promise
       detectedCandidates: integer("detectedCandidates"),
       detectedClasses: integer("detectedClasses"),
       detectedSubclasses: integer("detectedSubclasses"),
+      detectedSpecies: integer("detectedSpecies"),
+      detectedVariants: integer("detectedVariants"),
+      detectedBackgrounds: integer("detectedBackgrounds"),
       detectedFeatures: integer("detectedFeatures"),
+      characteristicTables: integer("characteristicTables"),
       progressionRows: integer("progressionRows"),
       warningCount: integer("warningCount"),
       lastHeartbeatAt: new Date(),
@@ -273,13 +289,37 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
                 },
                 select: { id: true, normalizedName: true },
               })
-            : await prisma.monster.findMany({
-                where: {
-                  normalizedName: { in: names },
-                  ruleset: job.sourceDocument.sourceBook.ruleset,
-                },
-                select: { id: true, normalizedName: true },
-              });
+            : job.type === "SPECIES_PDF"
+              ? await prisma.species.findMany({
+                  where: {
+                    normalizedName: {
+                      in: [
+                        ...names,
+                        ...result.candidates
+                          .map((candidate) => candidateParentSpeciesName(candidate.parsedData))
+                          .filter((name): name is string => Boolean(name))
+                          .map(normalizedMonsterName),
+                      ],
+                    },
+                    ruleset: job.sourceDocument.sourceBook.ruleset,
+                  },
+                  select: { id: true, normalizedName: true },
+                })
+              : job.type === "BACKGROUND_PDF"
+                ? await prisma.background.findMany({
+                    where: {
+                      normalizedName: { in: names },
+                      ruleset: job.sourceDocument.sourceBook.ruleset,
+                    },
+                    select: { id: true, normalizedName: true },
+                  })
+                : await prisma.monster.findMany({
+                    where: {
+                      normalizedName: { in: names },
+                      ruleset: job.sourceDocument.sourceBook.ruleset,
+                    },
+                    select: { id: true, normalizedName: true },
+                  });
   const duplicateByName = new Map(
     duplicates.map((monster) => [monster.normalizedName, monster.id]),
   );
@@ -293,6 +333,10 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
       await transaction.classImportCandidate.deleteMany({ where: { importJobId: job.id } });
     } else if (job.type === "FEAT_PDF") {
       await transaction.featImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    } else if (job.type === "SPECIES_PDF") {
+      await transaction.speciesImportCandidate.deleteMany({ where: { importJobId: job.id } });
+    } else if (job.type === "BACKGROUND_PDF") {
+      await transaction.backgroundImportCandidate.deleteMany({ where: { importJobId: job.id } });
     } else {
       await transaction.monsterImportCandidate.deleteMany({ where: { importJobId: job.id } });
     }
@@ -386,6 +430,102 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
             duplicateClassId: isClass ? duplicateId : undefined,
             duplicateSubclassId: duplicateSubclass?.id,
             matchedParentClassId,
+          },
+        });
+      } else if (job.type === "SPECIES_PDF") {
+        if (!("candidateKind" in candidate.parsedData))
+          throw new Error("Species job returned an incompatible candidate.");
+        const speciesData = candidate.parsedData;
+        if (speciesData.candidateKind !== "SPECIES" && speciesData.candidateKind !== "VARIANT")
+          throw new Error("Species job returned an incompatible candidate kind.");
+        const isSpecies = speciesData.candidateKind === "SPECIES";
+        const parentName = candidateParentSpeciesName(speciesData);
+        const parentMatches = parentName
+          ? duplicates.filter((item) => item.normalizedName === normalizedMonsterName(parentName))
+          : [];
+        const matchedParentSpeciesId =
+          parentMatches.length === 1 ? parentMatches.at(0)?.id : undefined;
+        const variantName =
+          speciesData.candidateKind === "VARIANT" ? speciesData.variant.name : undefined;
+        const duplicateVariant =
+          matchedParentSpeciesId && variantName
+            ? await transaction.speciesVariant.findFirst({
+                where: {
+                  speciesId: matchedParentSpeciesId,
+                  normalizedName: normalizedMonsterName(variantName),
+                  ruleset: sourceRuleset,
+                },
+                select: { id: true },
+              })
+            : null;
+        const relationshipWarnings =
+          !isSpecies && parentMatches.length !== 1
+            ? [
+                {
+                  severity: "WARNING",
+                  field: "parentSpeciesName",
+                  code: parentMatches.length ? "AMBIGUOUS_PARENT" : "PARENT_NOT_FOUND",
+                  message: parentMatches.length
+                    ? "More than one parent Species matches; select the parent during review."
+                    : "The parent Species was not found; select it during review.",
+                },
+              ]
+            : [];
+        await transaction.speciesImportCandidate.create({
+          data: {
+            ...data,
+            candidateKind: speciesData.candidateKind,
+            status:
+              data.status === "FAILED"
+                ? "FAILED"
+                : duplicateId || duplicateVariant || relationshipWarnings.length
+                  ? "NEEDS_REVIEW"
+                  : data.status,
+            warnings: [...candidate.warnings, ...relationshipWarnings],
+            duplicateSpeciesId: isSpecies ? duplicateId : undefined,
+            duplicateVariantId: duplicateVariant?.id,
+            matchedParentSpeciesId,
+          },
+        });
+      } else if (job.type === "BACKGROUND_PDF") {
+        if ("candidateKind" in candidate.parsedData)
+          throw new Error("Background job returned an incompatible candidate.");
+        const originFeatText =
+          "originFeatText" in candidate.parsedData ? candidate.parsedData.originFeatText : null;
+        const originMatches = originFeatText
+          ? await transaction.feat.findMany({
+              where: {
+                normalizedName: normalizedMonsterName(originFeatText),
+                ruleset: sourceRuleset,
+              },
+              select: { id: true },
+              take: 2,
+            })
+          : [];
+        const featWarnings =
+          originFeatText && originMatches.length !== 1
+            ? [
+                {
+                  severity: "WARNING",
+                  field: "originFeatText",
+                  code: originMatches.length ? "AMBIGUOUS_ORIGIN_FEAT" : "ORIGIN_FEAT_NOT_FOUND",
+                  message: originMatches.length
+                    ? "More than one Origin Feat matches; the text was preserved without a relation."
+                    : "The Origin Feat was not found; the text was preserved without creating a Feat.",
+                },
+              ]
+            : [];
+        await transaction.backgroundImportCandidate.create({
+          data: {
+            ...data,
+            status:
+              data.status === "FAILED"
+                ? "FAILED"
+                : duplicateId || featWarnings.length
+                  ? "NEEDS_REVIEW"
+                  : data.status,
+            warnings: [...candidate.warnings, ...featWarnings],
+            duplicateBackgroundId: duplicateId,
           },
         });
       } else {

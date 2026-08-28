@@ -25,6 +25,17 @@ import {
   importHighConfidenceFeats,
 } from "@/features/pdf-import/character-option-importer";
 import { candidateClassSchema, candidateFeatSchema } from "@/features/pdf-import/schemas";
+import { candidateBackgroundSchema, candidateSpeciesSchema } from "@/features/pdf-import/schemas";
+import {
+  candidateBackgroundFromFormData,
+  candidateSpeciesFromFormData,
+} from "@/features/pdf-import/species-background-data";
+import {
+  importBackgroundCandidate,
+  importHighConfidenceBackgrounds,
+  importHighConfidenceSpecies,
+  importSpeciesCandidate,
+} from "@/features/pdf-import/species-background-importer";
 import {
   importHighConfidenceContentCandidates,
   importMagicItemCandidate,
@@ -49,7 +60,15 @@ const uploadSchema = z.object({
   publisher: z.string().trim().max(160).optional(),
   ruleset: z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]),
   language: z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]),
-  contentType: z.enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS"]),
+  contentType: z.enum([
+    "MONSTERS",
+    "SPELLS",
+    "MAGIC_ITEMS",
+    "CHARACTER_CLASSES",
+    "FEATS",
+    "SPECIES",
+    "BACKGROUNDS",
+  ]),
 });
 
 type ContentType = z.infer<typeof uploadSchema>["contentType"];
@@ -63,7 +82,11 @@ function importJobType(value: ContentType) {
         ? ("CHARACTER_CLASS_PDF" as const)
         : value === "FEATS"
           ? ("FEAT_PDF" as const)
-          : ("MONSTER_PDF" as const);
+          : value === "SPECIES"
+            ? ("SPECIES_PDF" as const)
+            : value === "BACKGROUNDS"
+              ? ("BACKGROUND_PDF" as const)
+              : ("MONSTER_PDF" as const);
 }
 
 function actionError(error: unknown): string {
@@ -183,7 +206,9 @@ export async function reprocessDocumentAction(
     requestedType === "MAGIC_ITEMS" ||
     requestedType === "MONSTERS" ||
     requestedType === "CHARACTER_CLASSES" ||
-    requestedType === "FEATS"
+    requestedType === "FEATS" ||
+    requestedType === "SPECIES" ||
+    requestedType === "BACKGROUNDS"
       ? importJobType(requestedType as ContentType)
       : (previousJob?.type ?? "MONSTER_PDF");
   const job = await prisma.importJob.create({
@@ -286,6 +311,47 @@ export async function approveContentCandidateAction(
         `/compendium/import/jobs/${candidate.importJobId}/review?notice=Feat+candidate+imported.`,
       );
     }
+    if (contentType === "SPECIES") {
+      const candidate = await prisma.speciesImportCandidate.findUnique({
+        where: { id: candidateId },
+      });
+      if (!candidate) throw new Error("Species candidate not found.");
+      if ((candidate.duplicateSpeciesId || candidate.duplicateVariantId) && !resolution)
+        throw new Error("Choose a duplicate resolution.");
+      const data = candidateSpeciesFromFormData(
+        formData,
+        candidateSpeciesSchema.parse(candidate.parsedData),
+      );
+      const selectedParent = formData.get("parentSpeciesId");
+      await importSpeciesCandidate(
+        prisma,
+        candidate.id,
+        data,
+        resolution ?? "KEEP_SEPARATE",
+        typeof selectedParent === "string" && selectedParent ? selectedParent : undefined,
+      );
+      revalidatePath("/compendium/species");
+      redirect(
+        `/compendium/import/jobs/${candidate.importJobId}/review?notice=Species+candidate+imported.`,
+      );
+    }
+    if (contentType === "BACKGROUNDS") {
+      const candidate = await prisma.backgroundImportCandidate.findUnique({
+        where: { id: candidateId },
+      });
+      if (!candidate) throw new Error("Background candidate not found.");
+      if (candidate.duplicateBackgroundId && !resolution)
+        throw new Error("Choose a duplicate resolution.");
+      const data = candidateBackgroundFromFormData(
+        formData,
+        candidateBackgroundSchema.parse(candidate.parsedData),
+      );
+      await importBackgroundCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      revalidatePath("/compendium/backgrounds");
+      redirect(
+        `/compendium/import/jobs/${candidate.importJobId}/review?notice=Background+candidate+imported.`,
+      );
+    }
     throw new Error("Unsupported candidate content type.");
   } catch (error) {
     if (typeof error === "object" && error !== null && "digest" in error) throw error;
@@ -306,6 +372,10 @@ export async function rejectContentCandidateAction(candidateId: string, formData
       await importClassCandidate(prisma, candidateId, undefined, "SKIP");
     else if (contentType === "FEATS")
       await importFeatCandidate(prisma, candidateId, undefined, "SKIP");
+    else if (contentType === "SPECIES")
+      await importSpeciesCandidate(prisma, candidateId, undefined, "SKIP");
+    else if (contentType === "BACKGROUNDS")
+      await importBackgroundCandidate(prisma, candidateId, undefined, "SKIP");
     else throw new Error("Unsupported candidate content type.");
   } catch (error) {
     redirect(reviewErrorHref(jobId, candidateId, error));
@@ -323,6 +393,32 @@ export async function importHighConfidenceFeatAction(jobId: string) {
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "Bulk feat import failed.";
+    redirect(`/compendium/import/jobs/${jobId}/review?error=${encodeURIComponent(message)}`);
+  }
+}
+
+export async function importHighConfidenceSpeciesAction(jobId: string) {
+  try {
+    const count = await importHighConfidenceSpecies(prisma, jobId);
+    revalidatePath("/compendium/species");
+    redirect(
+      `/compendium/import/jobs/${jobId}/review?notice=${count}+high-confidence+Species+candidate(s)+imported.`,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Bulk Species import failed.";
+    redirect(`/compendium/import/jobs/${jobId}/review?error=${encodeURIComponent(message)}`);
+  }
+}
+
+export async function importHighConfidenceBackgroundAction(jobId: string) {
+  try {
+    const count = await importHighConfidenceBackgrounds(prisma, jobId);
+    revalidatePath("/compendium/backgrounds");
+    redirect(
+      `/compendium/import/jobs/${jobId}/review?notice=${count}+high-confidence+Background(s)+imported.`,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Bulk Background import failed.";
     redirect(`/compendium/import/jobs/${jobId}/review?error=${encodeURIComponent(message)}`);
   }
 }

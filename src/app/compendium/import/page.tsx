@@ -28,7 +28,7 @@ export default async function PdfImportPage({
       <PageHeader
         eyebrow="Compendium · Import"
         title="Import private content"
-        description="Extract monsters, spells, or magic items from a private local PDF using native text or local Tesseract OCR."
+        description="Extract typed Compendium references—including Species and Backgrounds—from a private local PDF using native text or local Tesseract OCR."
       />
       {error ? <p className="form-error">{error}</p> : null}
       {notice ? <p className="form-notice">{notice}</p> : null}

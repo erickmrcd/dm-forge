@@ -59,6 +59,12 @@ export function UploadForm() {
             <label>
               <input name="contentType" type="radio" value="FEATS" /> Feats
             </label>
+            <label>
+              <input name="contentType" type="radio" value="SPECIES" /> Species
+            </label>
+            <label>
+              <input name="contentType" type="radio" value="BACKGROUNDS" /> Backgrounds
+            </label>
           </div>
         </fieldset>
         <div className="field">
