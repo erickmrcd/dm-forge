@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
-
 from tools.pdf_import.anchors import CLASS_SECTION_ANCHORS, CLASS_TABLE_ANCHORS, SUBCLASS_ANCHORS, plain
+from tools.pdf_import.tables import rows_by_geometry
 
 
 LEVEL_RE = re.compile(r"\b(?:level|lvl\.?|nivel)\s*(1[0-9]|20|[1-9])\b", re.IGNORECASE)
@@ -56,26 +55,8 @@ def _class_name(lines: list[str]) -> str:
     return lines[0].strip() if lines else ""
 
 
-def _rows_by_geometry(fragments: list[dict]) -> list[tuple[int, list[dict]]]:
-    by_page: dict[int, list[dict]] = defaultdict(list)
-    for fragment in fragments:
-        by_page[int(fragment["pageNumber"])].append(fragment)
-    rows: list[tuple[int, list[dict]]] = []
-    for page, items in sorted(by_page.items()):
-        groups: list[list[dict]] = []
-        for item in sorted(items, key=lambda value: (value.get("y", 0), value.get("x", 0))):
-            tolerance = max(3.0, float(item.get("height", 0)) * 0.55)
-            group = next((row for row in reversed(groups[-3:]) if abs(float(row[0].get("y", 0)) - float(item.get("y", 0))) <= tolerance), None)
-            if group is None:
-                groups.append([item])
-            else:
-                group.append(item)
-        rows.extend((page, sorted(row, key=lambda value: value.get("x", 0))) for row in groups)
-    return rows
-
-
 def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict]:
-    rows = _rows_by_geometry(fragments)
+    rows = rows_by_geometry(fragments)
     progression: list[dict] = []
     headers: list[tuple[str, float]] | None = None
     for page, row in rows:

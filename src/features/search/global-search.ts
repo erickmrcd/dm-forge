@@ -27,6 +27,8 @@ export async function globalSearch(
     classes,
     subclasses,
     feats,
+    species,
+    backgrounds,
     encounters,
     puzzles,
     conditions,
@@ -75,6 +77,15 @@ export async function globalSearch(
     }),
     client.feat.findMany({
       where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.species.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      take: 20,
+    }),
+    client.background.findMany({
+      where: { name: { contains: query, mode: "insensitive" } },
+      include: { originFeat: true, features: { orderBy: { order: "asc" }, take: 1 } },
       take: 20,
     }),
     client.encounter.findMany({
@@ -175,6 +186,24 @@ export async function globalSearch(
       type: "Feat",
       href: `/compendium/feats/${item.slug}`,
       context: item.prerequisiteText ?? "No prerequisite stated",
+    })),
+    ...species.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Species",
+      href: `/compendium/species/${item.slug}`,
+      context: `${item.size ? item.size.replaceAll("_", " ") : item.sizeOptions.join(" / ") || "Size not stated"} · ${item.ruleset.replaceAll("_", " ")}`,
+    })),
+    ...backgrounds.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: "Background",
+      href: `/compendium/backgrounds/${item.slug}`,
+      context:
+        item.originFeat?.name ??
+        item.originFeatText ??
+        item.features[0]?.name ??
+        item.ruleset.replaceAll("_", " "),
     })),
     ...encounters.map((item) => ({
       id: item.id,

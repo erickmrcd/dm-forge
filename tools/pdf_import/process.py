@@ -15,12 +15,16 @@ from tools.pdf_import import (
     CLASS_PARSER_VERSION,
     EXTRACTOR_VERSION,
     FEAT_PARSER_VERSION,
+    SPECIES_PARSER_VERSION,
+    BACKGROUND_PARSER_VERSION,
     MAGIC_ITEM_PARSER_VERSION,
     PARSER_VERSION,
     SPELL_PARSER_VERSION,
 )
 from tools.pdf_import.character_classes import ClassSectionDetector, ClassSectionParser, score_character_option, validate_character_option
 from tools.pdf_import.feats import FeatBlockDetector, FeatBlockParser, score_feat, validate_feat
+from tools.pdf_import.species import SpeciesSectionDetector, SpeciesSectionParser, score_species, validate_species
+from tools.pdf_import.backgrounds import BackgroundSectionDetector, BackgroundSectionParser, score_background, validate_background
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.extraction import JobCancelledError, extract_document
 from tools.pdf_import.layout import normalize_document_layout
@@ -194,6 +198,8 @@ def run(
         "MAGIC_ITEMS": (MagicItemBlockDetector(), MagicItemBlockParser(), validate_magic_item, score_magic_item, MAGIC_ITEM_PARSER_VERSION),
         "CHARACTER_CLASSES": (ClassSectionDetector(), ClassSectionParser(), validate_character_option, score_character_option, CLASS_PARSER_VERSION),
         "FEATS": (FeatBlockDetector(), FeatBlockParser(), validate_feat, score_feat, FEAT_PARSER_VERSION),
+        "SPECIES": (SpeciesSectionDetector(), SpeciesSectionParser(), validate_species, score_species, SPECIES_PARSER_VERSION),
+        "BACKGROUNDS": (BackgroundSectionDetector(), BackgroundSectionParser(), validate_background, score_background, BACKGROUND_PARSER_VERSION),
     }
     if content_type not in processors:
         raise ValueError(f"Unsupported content type: {content_type}")
@@ -350,12 +356,23 @@ def run(
                 else len(item.get("parsedData", {}).get("subclasses", []))
                 for item in candidates
             ),
+            "detectedSpecies": sum(item.get("parsedData", {}).get("candidateKind") == "SPECIES" for item in candidates),
+            "detectedVariants": sum(
+                1 if item.get("parsedData", {}).get("candidateKind") == "VARIANT"
+                else len(item.get("parsedData", {}).get("variants", []))
+                for item in candidates
+            ),
+            "detectedBackgrounds": len(candidates) if content_type == "BACKGROUNDS" else 0,
             "detectedFeatures": sum(
                 len(item.get("parsedData", {}).get("features", []))
                 + sum(len(subclass.get("features", [])) for subclass in item.get("parsedData", {}).get("subclasses", []))
                 + len(item.get("parsedData", {}).get("subclass", {}).get("features", []))
+                + len(item.get("parsedData", {}).get("traits", []))
+                + sum(len(variant.get("traits", [])) for variant in item.get("parsedData", {}).get("variants", []))
+                + len(item.get("parsedData", {}).get("variant", {}).get("traits", []))
                 for item in candidates
             ),
+            "characteristicTables": sum(len(item.get("parsedData", {}).get("characteristicTables", [])) for item in candidates),
             "progressionRows": sum(len(item.get("parsedData", {}).get("progression", [])) for item in candidates),
             "warningCount": sum(len(item.get("warnings", [])) for item in candidates),
         },
@@ -385,7 +402,7 @@ def main() -> int:
     parser.add_argument(
         "--content-type",
         default="MONSTERS",
-        choices=("MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS"),
+        choices=("MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS", "SPECIES", "BACKGROUNDS"),
     )
     arguments = parser.parse_args()
     if arguments.check:

@@ -20,5 +20,5 @@ export default defineConfig([
       ...nextPlugin.configs["core-web-vitals"].rules,
     },
   },
-  globalIgnores([".next/**", "src/generated/**", "coverage/**"]),
+  globalIgnores([".next/**", ".venv/**", "venv/**", "src/generated/**", "coverage/**"]),
 ]);

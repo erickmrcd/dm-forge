@@ -184,6 +184,105 @@ export const candidateFeatSchema = z
   })
   .strict();
 
+export const speciesSizeSchema = z.enum(["TINY", "SMALL", "MEDIUM", "LARGE", "HUGE", "GARGANTUAN"]);
+
+export const abilityScoreBonusSchema = z.object({
+  ability: z.enum(["STRENGTH", "DEXTERITY", "CONSTITUTION", "INTELLIGENCE", "WISDOM", "CHARISMA"]),
+  bonus: z.number().int(),
+});
+
+export const candidateSpeciesTraitSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  order: z.number().int().nonnegative(),
+  pageStart: z.number().int().positive().nullable(),
+  pageEnd: z.number().int().positive().nullable(),
+});
+
+export const candidateSpeciesVariantSchema = z.object({
+  name: z.string(),
+  variantType: z.enum(["SUBRACE", "VARIANT", "LINEAGE", "OTHER"]),
+  sourceEntityTerm: nullableString,
+  description: nullableString,
+  abilityScoreBonuses: z.array(abilityScoreBonusSchema),
+  abilityScoreSourceText: nullableString,
+  traits: z.array(candidateSpeciesTraitSchema),
+  pageStart: z.number().int().positive(),
+  pageEnd: z.number().int().positive(),
+});
+
+export const candidateSpeciesSchema = z.discriminatedUnion("candidateKind", [
+  z.object({
+    candidateKind: z.literal("SPECIES"),
+    name: z.string(),
+    description: nullableString,
+    sourceEntityTerm: nullableString,
+    size: speciesSizeSchema.nullable(),
+    sizeOptions: z.array(speciesSizeSchema),
+    sizeSourceText: nullableString,
+    speed: nullableString,
+    walkSpeed: nullableInteger,
+    flySpeed: nullableInteger,
+    swimSpeed: nullableInteger,
+    climbSpeed: nullableInteger,
+    creatureType: nullableString,
+    typicalAlignment: nullableString,
+    ageDescription: nullableString,
+    languages: z.array(z.string()),
+    languageChoiceCount: nullableInteger,
+    languageChoiceDescription: nullableString,
+    abilityScoreBonuses: z.array(abilityScoreBonusSchema),
+    abilityScoreSourceText: nullableString,
+    traits: z.array(candidateSpeciesTraitSchema),
+    variants: z.array(candidateSpeciesVariantSchema),
+  }),
+  z.object({
+    candidateKind: z.literal("VARIANT"),
+    parentSpeciesName: nullableString,
+    variant: candidateSpeciesVariantSchema,
+  }),
+]);
+
+export const backgroundCharacteristicEntrySchema = z.object({
+  roll: z.union([z.number().int(), z.string()]).optional(),
+  text: z.string(),
+});
+
+export const backgroundCharacteristicTableSchema = z.object({
+  type: z.enum(["PERSONALITY_TRAIT", "IDEAL", "BOND", "FLAW", "OTHER"]),
+  title: z.string(),
+  dieExpression: nullableString,
+  entries: z.array(backgroundCharacteristicEntrySchema),
+  order: z.number().int().nonnegative(),
+});
+
+export const candidateBackgroundFeatureSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  order: z.number().int().nonnegative(),
+  pageStart: z.number().int().positive().nullable(),
+  pageEnd: z.number().int().positive().nullable(),
+});
+
+export const candidateBackgroundSchema = z
+  .object({
+    name: z.string(),
+    description: nullableString,
+    skillProficiencies: z.array(z.string()),
+    toolProficiencies: z.array(z.string()),
+    languages: z.array(z.string()),
+    languageChoiceCount: nullableInteger,
+    languageChoiceDescription: nullableString,
+    equipmentDescription: nullableString,
+    equipmentEntries: z.array(z.unknown()),
+    startingGold: nullableString,
+    abilityScoreOptions: z.array(z.unknown()),
+    originFeatText: nullableString,
+    features: z.array(candidateBackgroundFeatureSchema),
+    characteristicTables: z.array(backgroundCharacteristicTableSchema),
+  })
+  .strict();
+
 const issueSchema = z.object({
   severity: z.enum(["INVALID", "WARNING"]),
   field: z.string(),
@@ -226,7 +325,7 @@ const sourceFragmentSchema = z.object({
 });
 
 export const workerCandidateSchema = z.object({
-  candidateKind: z.enum(["CLASS", "SUBCLASS"]).optional(),
+  candidateKind: z.enum(["CLASS", "SUBCLASS", "SPECIES", "VARIANT"]).optional(),
   sourcePageStart: z.number().int().positive(),
   sourcePageEnd: z.number().int().positive(),
   extractionMethod: z.enum(["NATIVE", "OCR", "HYBRID"]),
@@ -240,6 +339,8 @@ export const workerCandidateSchema = z.object({
     candidateMagicItemSchema,
     candidateClassSchema,
     candidateFeatSchema,
+    candidateSpeciesSchema,
+    candidateBackgroundSchema,
   ]),
   fieldConfidence: z.record(z.string(), z.number().min(0).max(1)),
   confidence: z.number().min(0).max(1),
@@ -273,7 +374,11 @@ const workerStatsSchema = z.object({
   failedCandidates: z.number().int().nonnegative(),
   detectedClasses: z.number().int().nonnegative().default(0),
   detectedSubclasses: z.number().int().nonnegative().default(0),
+  detectedSpecies: z.number().int().nonnegative().default(0),
+  detectedVariants: z.number().int().nonnegative().default(0),
+  detectedBackgrounds: z.number().int().nonnegative().default(0),
   detectedFeatures: z.number().int().nonnegative().default(0),
+  characteristicTables: z.number().int().nonnegative().default(0),
   progressionRows: z.number().int().nonnegative().default(0),
   warningCount: z.number().int().nonnegative().default(0),
 });
@@ -282,7 +387,15 @@ export const workerResultSchema = z.object({
   schemaVersion: z.literal(1),
   jobId: z.string().min(1),
   contentType: z
-    .enum(["MONSTERS", "SPELLS", "MAGIC_ITEMS", "CHARACTER_CLASSES", "FEATS"])
+    .enum([
+      "MONSTERS",
+      "SPELLS",
+      "MAGIC_ITEMS",
+      "CHARACTER_CLASSES",
+      "FEATS",
+      "SPECIES",
+      "BACKGROUNDS",
+    ])
     .default("MONSTERS"),
   extractorVersion: z.string(),
   parserVersion: z.string(),
@@ -299,4 +412,6 @@ export type CandidateSpellData = z.infer<typeof candidateSpellSchema>;
 export type CandidateMagicItemData = z.infer<typeof candidateMagicItemSchema>;
 export type CandidateClassData = z.infer<typeof candidateClassSchema>;
 export type CandidateFeatData = z.infer<typeof candidateFeatSchema>;
+export type CandidateSpeciesData = z.infer<typeof candidateSpeciesSchema>;
+export type CandidateBackgroundData = z.infer<typeof candidateBackgroundSchema>;
 export type WorkerResult = z.infer<typeof workerResultSchema>;

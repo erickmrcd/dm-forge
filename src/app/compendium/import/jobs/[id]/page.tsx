@@ -80,6 +80,23 @@ export default async function ImportJobPage({
       featCandidates: {
         select: { status: true, confidenceLevel: true, duplicateFeatId: true, warnings: true },
       },
+      speciesCandidates: {
+        select: {
+          status: true,
+          confidenceLevel: true,
+          duplicateSpeciesId: true,
+          duplicateVariantId: true,
+          warnings: true,
+        },
+      },
+      backgroundCandidates: {
+        select: {
+          status: true,
+          confidenceLevel: true,
+          duplicateBackgroundId: true,
+          warnings: true,
+        },
+      },
     },
   });
   if (!job) notFound();
@@ -92,7 +109,11 @@ export default async function ImportJobPage({
           ? job.classCandidates
           : job.type === "FEAT_PDF"
             ? job.featCandidates
-            : job.candidates;
+            : job.type === "SPECIES_PDF"
+              ? job.speciesCandidates
+              : job.type === "BACKGROUND_PDF"
+                ? job.backgroundCandidates
+                : job.candidates;
   const high = candidates.filter((item) => item.confidenceLevel === "HIGH").length;
   const lowOrReview = candidates.filter(
     (item) => item.status === "NEEDS_REVIEW" || item.confidenceLevel === "LOW",
@@ -107,7 +128,11 @@ export default async function ImportJobPage({
           ? item.duplicateMagicItemId
           : "duplicateClassId" in item
             ? item.duplicateClassId || item.duplicateSubclassId
-            : item.duplicateFeatId,
+            : "duplicateFeatId" in item
+              ? item.duplicateFeatId
+              : "duplicateSpeciesId" in item
+                ? item.duplicateSpeciesId || item.duplicateVariantId
+                : item.duplicateBackgroundId,
   ).length;
   const warnings = candidates.reduce((total, item) => total + countIssues(item.warnings), 0);
   const active = activeStatuses.has(job.status);
@@ -146,7 +171,11 @@ export default async function ImportJobPage({
                           ? "CHARACTER_CLASSES"
                           : job.type === "FEAT_PDF"
                             ? "FEATS"
-                            : "MONSTERS"
+                            : job.type === "SPECIES_PDF"
+                              ? "SPECIES"
+                              : job.type === "BACKGROUND_PDF"
+                                ? "BACKGROUNDS"
+                                : "MONSTERS"
                   }
                 >
                   <option value="MONSTERS">Monsters</option>
@@ -154,6 +183,8 @@ export default async function ImportJobPage({
                   <option value="MAGIC_ITEMS">Magic Items</option>
                   <option value="CHARACTER_CLASSES">Classes / Subclasses</option>
                   <option value="FEATS">Feats</option>
+                  <option value="SPECIES">Species</option>
+                  <option value="BACKGROUNDS">Backgrounds</option>
                 </select>
                 <button className="button" name="mode" type="submit" value="FULL">
                   <RefreshCw size={14} /> Reprocess
@@ -208,6 +239,34 @@ export default async function ImportJobPage({
             <div className="stat">
               <strong className="stat-value">{job.progressionRows}</strong>
               <span className="stat-label">Progression rows</span>
+            </div>
+          </>
+        ) : null}
+        {job.type === "SPECIES_PDF" ? (
+          <>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedSpecies}</strong>
+              <span className="stat-label">Species</span>
+            </div>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedVariants}</strong>
+              <span className="stat-label">Variants</span>
+            </div>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedFeatures}</strong>
+              <span className="stat-label">Traits</span>
+            </div>
+          </>
+        ) : null}
+        {job.type === "BACKGROUND_PDF" ? (
+          <>
+            <div className="stat">
+              <strong className="stat-value">{job.detectedBackgrounds}</strong>
+              <span className="stat-label">Backgrounds</span>
+            </div>
+            <div className="stat">
+              <strong className="stat-value">{job.characteristicTables}</strong>
+              <span className="stat-label">Characteristic tables</span>
             </div>
           </>
         ) : null}
@@ -327,7 +386,11 @@ export default async function ImportJobPage({
                       ? "/compendium/classes"
                       : job.type === "FEAT_PDF"
                         ? "/compendium/feats"
-                        : "/compendium/monsters"
+                        : job.type === "SPECIES_PDF"
+                          ? "/compendium/species"
+                          : job.type === "BACKGROUND_PDF"
+                            ? "/compendium/backgrounds"
+                            : "/compendium/monsters"
               }
             >
               Open Compendium
@@ -348,7 +411,11 @@ export default async function ImportJobPage({
                   ? "class or subclass"
                   : job.type === "FEAT_PDF"
                     ? "feat"
-                    : "monster"}{" "}
+                    : job.type === "SPECIES_PDF"
+                      ? "Species or Variant"
+                      : job.type === "BACKGROUND_PDF"
+                        ? "Background"
+                        : "monster"}{" "}
             candidates were detected.
           </p>
         )}
@@ -357,8 +424,8 @@ export default async function ImportJobPage({
         <section className="section danger-zone">
           <h2 className="section-title">Private document</h2>
           <p className="muted small">
-            Deleting the PDF removes the source-page reference. Imported monsters remain in the
-            Compendium.
+            Deleting the PDF removes the source-page link. Imported Compendium records and
+            provenance metadata remain available.
           </p>
           <form action={deleteSourceDocumentAction.bind(null, job.sourceDocument.id)}>
             <button className="button button-danger" type="submit">
