@@ -1,43 +1,17 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 
+from tools.pdf_import.anchors import plain
+from tools.pdf_import.candidate_blocks import fragments
 from tools.pdf_import.contracts import DocumentPageLayout
-from tools.pdf_import.monsters.continuation import MonsterBlockContinuationDetector
-
-
-def _plain(value: str) -> str:
-    return "".join(
-        character
-        for character in unicodedata.normalize("NFKD", value.lower())
-        if not unicodedata.combining(character)
-    )
-
-
-IDENTITY_PATTERN = re.compile(
-    r"^(tiny|small|medium|large|huge|gargantuan|diminut[oa]|pequen[oa]|median[oa]|grande|enorme|gigantesc[oa])\b",
-    re.IGNORECASE,
+from tools.pdf_import.monsters.anchors import (
+    MONSTER_ABILITY_LABELS,
+    MONSTER_FIELD_ANCHORS,
+    is_identity_line,
+    normalized_contains,
 )
-
-
-def _fragments(page_number: int, lines: list[dict], region: dict) -> list[dict]:
-    return [
-        {
-            "pageNumber": page_number,
-            "text": line["text"].strip(),
-            "x": line.get("x", 0),
-            "y": line.get("y", 0),
-            "width": line.get("width", 0),
-            "height": line.get("height", 0),
-            "readingOrder": line.get("readingOrder", index),
-            "regionRole": region.get("role", "MAIN"),
-            "relevance": line.get("relevance", region.get("relevance", "NORMAL")),
-        }
-        for index, line in enumerate(lines)
-        if line.get("text", "").strip()
-    ]
-
+from tools.pdf_import.monsters.continuation import MonsterBlockContinuationDetector
 
 class MonsterBlockDetector:
     """Finds likely 5e statblock regions without interpreting individual fields."""
@@ -46,23 +20,23 @@ class MonsterBlockDetector:
         self.continuation_detector = continuation_detector or MonsterBlockContinuationDetector()
 
     def _signals(self, text: str) -> dict[str, bool]:
-        value = _plain(text)
+        value = plain(text)
         return {
-            "armorClass": bool(re.search(r"\b(armor class|clase de armadura)\b", value)),
-            "hitPoints": bool(re.search(r"\b(hit points|puntos de golpe)\b", value)),
-            "speed": bool(re.search(r"\b(speed|velocidad)\b", value)),
+            "armorClass": any(normalized_contains(value, anchor) for anchor in MONSTER_FIELD_ANCHORS["armorClass"]),
+            "hitPoints": any(normalized_contains(value, anchor) for anchor in MONSTER_FIELD_ANCHORS["hitPoints"]),
+            "speed": any(normalized_contains(value, anchor) for anchor in MONSTER_FIELD_ANCHORS["speed"]),
             "abilities": sum(
-                bool(re.search(rf"\b{label}\b", value))
-                for label in ("str|fue", "dex|des", "con", "int", "wis|sab", "cha|car")
+                bool(re.search(rf"\b(?:{'|'.join(labels)})\b", value, re.IGNORECASE))
+                for labels in MONSTER_ABILITY_LABELS.values()
             )
             >= 5,
-            "challenge": bool(re.search(r"\b(challenge|desafio)\b", value)),
+            "challenge": any(normalized_contains(value, anchor) for anchor in MONSTER_FIELD_ANCHORS["challengeRating"]),
         }
 
     def _candidate_ranges(self, lines: list[dict]) -> list[tuple[int, int]]:
         starts: list[int] = []
         for index in range(1, len(lines)):
-            if IDENTITY_PATTERN.search(_plain(lines[index]["text"]).strip()):
+            if is_identity_line(lines[index]["text"]):
                 starts.append(index - 1)
         starts = sorted(set(starts))
         if not starts and sum(self._signals("\n".join(line["text"] for line in lines)).values()) >= 4:
@@ -98,7 +72,9 @@ class MonsterBlockDetector:
                         "sourcePageEnd": page.page_number,
                         "extractionMethod": page.extraction_method,
                         "rawText": raw_text,
-                        "sourceFragments": _fragments(page.page_number, block_lines, region),
+                        "sourceFragments": fragments(
+                            page.page_number, block_lines, region, include_items=True
+                        ),
                         "detectionConfidence": round(score, 4),
                         "ocrConfidence": round(sum(confidences) / len(confidences), 4)
                         if confidences
@@ -121,9 +97,11 @@ class MonsterBlockDetector:
     @staticmethod
     def _merge(candidate: dict, page: DocumentPageLayout, region: dict, confidence: float) -> None:
         lines = [line for line in region.get("lines", []) if line.get("relevance") != "LOW"]
-        fragments = _fragments(page.page_number, lines, region)
-        candidate["sourceFragments"].extend(fragments)
-        candidate["rawText"] += "\n" + "\n".join(fragment["text"] for fragment in fragments)
+        source_fragments = fragments(page.page_number, lines, region, include_items=True)
+        candidate["sourceFragments"].extend(source_fragments)
+        candidate["rawText"] += "\n" + "\n".join(
+            fragment["text"] for fragment in source_fragments
+        )
         candidate["sourcePageEnd"] = page.page_number
         if candidate["extractionMethod"] != page.extraction_method:
             candidate["extractionMethod"] = "HYBRID"

@@ -2,19 +2,23 @@
 
 DM Forge follows small, reviewable version families. Dates are intentionally not promised here.
 
-## v0.2.x — completed
+## v0.2.x - completed
 
 - v0.2.0: SRD 5.1 Compendium foundation.
-- v0.2.1–v0.2.1.1: private local monster PDF/OCR import and recovery hardening.
+- v0.2.1-v0.2.1.1: private local monster PDF/OCR import and recovery hardening.
 - v0.2.2: spell and magic-item document imports.
 - v0.2.3: classes, subclasses, and feats.
 - v0.2.4: ruleset-aware Species, Variants, and Backgrounds.
 
-## v0.3.x — distribution foundation
+## v0.3.x - runtime stabilization / bug fixing
 
-- **v0.3.0 Standalone Runtime — in progress.** Portable Windows x64 folder with native launcher, production Next.js, private PostgreSQL, Node.js, PDF worker, Tesseract, lifecycle management, diagnostics, offline smoke tests, and bounded streaming upload hardening for large private manuals. External clean-machine sign-off remains a release gate.
-- **v0.3.1 Windows Installer.** Installer/uninstaller, shortcuts, signing, and installed-app lifecycle built on the proven standalone runtime.
-- **v0.3.2 First Run & Diagnostics.** Guided first-run experience, clearer component recovery, and support-oriented diagnostic export with privacy controls.
-- **v0.3.3 Backup & Upgrade Foundations.** Supported backup/restore boundary, pre-upgrade safety, schema/runtime upgrade policy, and user-data portability guarantees.
+- **v0.3.0 Standalone Runtime.** Portable Windows x64 foundation with native launcher, production Next.js, private PostgreSQL, Node.js, PDF worker, Tesseract, lifecycle management, diagnostics, offline smoke tests, and bounded streaming upload hardening for large private manuals.
+- **v0.3.1 Monster parser fixes.** Source-only native-layout fixes driven by real runtime imports; no new installer, portable bundle, or binary release.
+- Later v0.3.x patches remain focused on runtime stabilization and verified bug fixes rather than producing a binary release for every patch.
 
-macOS, Linux, ARM, auto-update, and a desktop-shell migration are not part of the v0.3.0 scope.
+macOS, Linux, ARM, auto-update, and a desktop-shell migration are not part of the v0.3.x scope.
+
+## v0.4.0 - next packaged release + Worldbuilding baseline
+
+- Next formal packaged runtime/release, incorporating the stabilized v0.3.x fixes.
+- Worldbuilding baseline and the next planned product capabilities.

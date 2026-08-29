@@ -255,12 +255,22 @@ def run(
                 else parser.parse(detected_candidate["rawText"])
             )
             issues = validator(parsed)
+            existing_issues = {(item["field"], item["code"]) for item in issues}
+            issues.extend(
+                item
+                for item in parsed.get("_parserIssues", [])
+                if (item["field"], item["code"]) not in existing_issues
+            )
             confidence = scorer(
                 parsed,
                 issues,
                 detected_candidate["detectionConfidence"],
                 detected_candidate["ocrConfidence"],
             )
+            parser_diagnostics = parsed.pop("_parserDiagnostics", None)
+            parsed.pop("_parserIssues", None)
+            if parser_diagnostics and detected_candidate.get("sourceFragments"):
+                detected_candidate["sourceFragments"][0]["parserDiagnostics"] = parser_diagnostics
             errors = [item for item in issues if item["severity"] == "INVALID"]
             warnings = [item for item in issues if item["severity"] == "WARNING"]
             if detected_candidate.get("layoutAmbiguous"):
@@ -325,6 +335,30 @@ def run(
                     "warnings": [],
                 }
             )
+
+    if debug and content_type == "MONSTERS":
+        _atomic_json(
+            output_directory / "debug" / "monster-regions.json",
+            {
+                "jobId": job_id,
+                "candidates": [
+                    {
+                        "page": candidate["sourcePageStart"],
+                        "region": candidate.get("region", {}),
+                        "parserDiagnostics": next(
+                            (
+                                fragment.get("parserDiagnostics")
+                                for fragment in candidate.get("sourceFragments", [])
+                                if fragment.get("parserDiagnostics")
+                            ),
+                            {},
+                        ),
+                        "fieldConfidence": candidate.get("fieldConfidence", {}),
+                    }
+                    for candidate in candidates
+                ],
+            },
+        )
 
     progress(
         {

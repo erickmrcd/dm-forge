@@ -16,10 +16,12 @@ import { SpeciesBackgroundReview } from "../../../species-background-review";
 
 const pendingStatuses = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 
-function issueList(value: unknown): Array<{ field: string; message: string }> {
+type ReviewIssue = { field: string; message: string; code?: string };
+
+function issueList(value: unknown): ReviewIssue[] {
   if (!Array.isArray(value)) return [];
   return value.filter(
-    (item): item is { field: string; message: string } =>
+    (item): item is ReviewIssue =>
       typeof item === "object" &&
       item !== null &&
       "field" in item &&
@@ -27,6 +29,36 @@ function issueList(value: unknown): Array<{ field: string; message: string }> {
       typeof item.field === "string" &&
       typeof item.message === "string",
   );
+}
+
+function groupAbilityIssues(value: ReviewIssue[]): ReviewIssue[] {
+  const missing = value.filter((issue) => issue.code === "MISSING_ABILITY");
+  if (missing.length < 2) return value;
+  return [
+    ...value.filter((issue) => issue.code !== "MISSING_ABILITY"),
+    {
+      field: "Ability scores",
+      code: "MISSING_ABILITY_GRID",
+      message: `Ability scores could not be reconstructed (${missing.map((issue) => issue.field).join(", ")} missing).`,
+    },
+  ];
+}
+
+function parserTechnicalDetails(value: unknown): Record<string, unknown> | null {
+  if (!Array.isArray(value)) return null;
+  for (const fragment of value) {
+    if (
+      fragment &&
+      typeof fragment === "object" &&
+      "parserDiagnostics" in fragment &&
+      fragment.parserDiagnostics &&
+      typeof fragment.parserDiagnostics === "object" &&
+      !Array.isArray(fragment.parserDiagnostics)
+    ) {
+      return fragment.parserDiagnostics as Record<string, unknown>;
+    }
+  }
+  return null;
 }
 
 function fieldScores(value: unknown): Record<string, number> {
@@ -132,9 +164,12 @@ export default async function MonsterReviewPage({
   ).length;
   const parsed = selected ? candidateMonsterSchema.safeParse(selected.parsedData) : null;
   const data = parsed?.success ? parsed.data : null;
-  const errors = selected ? issueList(selected.validationErrors) : [];
+  const errors = selected ? groupAbilityIssues(issueList(selected.validationErrors)) : [];
   const warnings = selected ? issueList(selected.warnings) : [];
   const scores = selected ? fieldScores(selected.fieldConfidence) : {};
+  const technicalDetails = selected ? parserTechnicalDetails(selected.sourceFragments) : null;
+  const showTechnicalDetails =
+    process.env.NODE_ENV === "development" || process.env.PDF_IMPORT_DEBUG === "true";
 
   return (
     <>
@@ -243,6 +278,12 @@ export default async function MonsterReviewPage({
               <summary>Extracted source text</summary>
               <pre>{selected.rawText}</pre>
             </details>
+            {showTechnicalDetails && technicalDetails ? (
+              <details className="raw-source">
+                <summary>Technical details</summary>
+                <pre>{JSON.stringify(technicalDetails, null, 2)}</pre>
+              </details>
+            ) : null}
           </section>
           <section className="review-editor card">
             <div className="section-heading">

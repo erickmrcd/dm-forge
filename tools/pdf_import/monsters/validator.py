@@ -39,7 +39,7 @@ def validate_monster(monster: dict[str, Any]) -> list[dict[str, str]]:
             issues.append(issue("INVALID", field, "MISSING_ABILITY", f"{field} was not detected."))
         elif not isinstance(score, int) or score < 1 or score > 30:
             issues.append(
-                issue("INVALID", field, "ABILITY_OUT_OF_RANGE", f"{field} must be between 1 and 30; found {score}.")
+                issue("WARNING", field, "ABILITY_OUT_OF_RANGE", f"{field} is outside the expected 1-30 range; found {score}. Review it before import.")
             )
 
     armor_class = monster.get("armorClass")
