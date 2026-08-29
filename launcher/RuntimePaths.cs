@@ -86,6 +86,7 @@ internal sealed class RuntimePaths
         {
             Database,
             Path.Combine(PrivateStorage, "documents"),
+            Path.Combine(PrivateStorage, "documents", "tmp"),
             Path.Combine(PrivateStorage, "imports"),
             Path.Combine(PrivateStorage, "pages"),
             Logs,

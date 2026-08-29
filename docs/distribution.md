@@ -78,6 +78,7 @@ Program files are resolved relative to `DMForge.exe`. Mutable data defaults to `
 |-- data/postgres/              private PostgreSQL cluster
 |-- storage/private/
 |   |-- documents/              managed user PDFs
+|   |   `-- tmp/                in-progress `.part` uploads only
 |   |-- imports/                job JSON and extraction artifacts
 |   `-- pages/                  private page artifacts
 |-- logs/
@@ -93,6 +94,8 @@ Program files are resolved relative to `DMForge.exe`. Mutable data defaults to `
 Logs rotate to one `.1` file after reaching 5 MiB. Launcher logs redact PostgreSQL URLs and never intentionally record passwords or extracted document text. Private files never live in the program folder, so replacing build A with build B preserves the database and documents. `DMFORGE_PORTABLE=1` is an opt-in foundation that moves data to `user-data` next to the executable; Local AppData remains the default.
 
 Development mode remains explicit and unchanged: it uses repository storage, the Python source worker, system Tesseract, and the configured development PostgreSQL. Packaged mode is selected only with `DMFORGE_PACKAGED=1`, which the launcher sets itself.
+
+Large uploads use the same Node Route Handler in development and in the standalone server. The request body streams directly to the private AppData tree selected by `AppPaths`; it never uses `process.cwd()` as packaged document storage. `MAX_PDF_UPLOAD_MB` is configurable in the launcher environment and defaults to 500 MB. Uploads are bounded by their actual received byte count, and partial files are deleted on validation failure, storage failure, oversize, or client abort. No middleware or proxy buffers this endpoint.
 
 ## First and later starts
 
@@ -140,6 +143,8 @@ pnpm dist:smoke
 ```
 
 `dist:check` validates structure, forbidden content, development-package absence, the pinned Prisma schema engine, Node, PostgreSQL, worker, Tesseract, languages, and licenses. `dist:smoke` blocks Prisma's engine mirror, uses an isolated data root, performs first and second launcher starts, requests home and health, checks port and cluster reuse, confirms the engine was not downloaded or mutated, preserves a private-storage marker, records approximate startup/RAM figures, and processes fictional native and scanned PDFs with the packaged worker and bundled OCR.
+
+Before release, the packaged-runtime smoke also includes a raw large-PDF upload against its saved `127.0.0.1:<dynamic-port>`, followed by `/api/health` and job inspection. The fixture must be generated locally and remain outside the distribution. A private real-world manual may be used for local sign-off, but its bytes, extracted text, and snapshots must never enter the repository or diagnostic report.
 
 ## Offline clean-machine test
 

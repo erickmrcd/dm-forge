@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -45,7 +46,17 @@ def _atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    for attempt in range(8):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            # Windows can briefly reject replace while the Node progress poller
+            # or an antivirus scanner has the destination open. Keep the write
+            # atomic and retry the same completed temporary file.
+            time.sleep(min(0.01 * (2**attempt), 0.25))
 
 
 def check_environment() -> int:

@@ -12,6 +12,8 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 - Single-instance, health-gated browser launch, child-process monitoring, clean shutdown, bounded logs, and packaged runtime diagnostics.
 - Distribution structure/cleanliness checks and first-run, second-run, persistence, native-PDF, and scanned-PDF smoke coverage.
 - Windows Sandbox clean-machine validation procedure and expanded third-party runtime notices.
+- Dedicated Node streaming endpoint for large private PDFs, XHR upload progress/cancellation, temporary-file cleanup, inline SHA-256, structured upload errors, and 256 MiB HTTP integration coverage.
+- Bounded retry for transient Windows sharing violations while atomically replacing PDF-worker progress files.
 
 ### Changed
 
@@ -19,6 +21,7 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 - Application, private-storage, worker, OCR, runtime, and SRD paths resolve through an explicit development/packaged boundary.
 - Packaged import jobs invoke the bundled executable while development continues to invoke the Python source worker.
 - DM Forge version metadata now comes from `package.json` and is surfaced in the launcher, artifact, health response, and UI.
+- Private PDF bytes no longer pass through a Server Action or whole-file `ArrayBuffer`; `MAX_PDF_UPLOAD_MB` now defaults to a configurable 500 MB while ordinary Server Actions remain capped at 2 MB.
 
 ### Security
 

@@ -15,15 +15,18 @@ export function resolvePrivatePath(relativePath: string): string {
 }
 
 export async function ensurePrivateStorage(): Promise<void> {
+  const paths = resolveAppPaths();
   await Promise.all(
-    ["documents", "imports", "pages"].map((directory) =>
-      mkdir(resolvePrivatePath(directory), { recursive: true }),
+    [paths.documents, paths.documentUploads, paths.imports, paths.pages].map((directory) =>
+      mkdir(directory, { recursive: true }),
     ),
   );
 }
 
 export function sanitizeOriginalFilename(filename: string): string {
-  const base = path.basename(filename).replace(/[\u0000-\u001f\u007f]/g, "");
+  const base = path.posix
+    .basename(filename.replaceAll("\\", "/"))
+    .replace(/[\u0000-\u001f\u007f]/g, "");
   const safe = base.replace(/[^\p{L}\p{N}._ ()-]/gu, "_").slice(0, 240);
   return safe || "document.pdf";
 }
@@ -33,9 +36,13 @@ export function pdfSha256(bytes: Uint8Array): string {
 }
 
 export function maximumPdfBytes(): number {
-  const configured = Number(process.env.MAX_PDF_UPLOAD_MB ?? 50);
-  const megabytes = Number.isFinite(configured) && configured > 0 ? configured : 50;
+  const configured = Number(process.env.MAX_PDF_UPLOAD_MB ?? 500);
+  const megabytes = Number.isFinite(configured) && configured > 0 ? configured : 500;
   return Math.floor(megabytes * 1024 * 1024);
+}
+
+export function maximumPdfMegabytes(): number {
+  return Math.floor(maximumPdfBytes() / 1024 / 1024);
 }
 
 export function validatePdfBytes(bytes: Uint8Array, filename: string, mimeType: string): void {

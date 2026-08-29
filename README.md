@@ -16,6 +16,8 @@ Version 0.2.4 adds ruleset-aware Species, Species Variants, and Background refer
 
 Version 0.3.0 is building the first Windows x64 standalone runtime. It keeps the browser-based Next.js application, but adds a native launcher and private bundled Node.js, PostgreSQL, PDF-worker, and Tesseract runtimes. It is a portable folder, not an installer, and remains unreleased while this branch is under review.
 
+The v0.3.0 runtime also hardens large private-document ingestion. PDFs are sent as a raw streaming request to a Node-only route, hashed while they are written to private temporary storage, atomically promoted, and only then represented by `SourceDocument` and `ImportJob`. The configurable `MAX_PDF_UPLOAD_MB` limit defaults to 500 MB; Server Actions retain a separate conservative 2 MB limit.
+
 ## Stack
 
 - Node.js 24 LTS recommended (22.12+ supported)
@@ -87,6 +89,8 @@ This release does not produce an MSI, `Setup.exe`, updater, or backup UI. See [d
 | `pnpm db:reset`      | Reset, migrate, and reseed the development DB            |
 
 Run tests after `docker compose up -d` and `pnpm db:migrate`. Integration tests create uniquely named records and remove them when finished; they do not delete seed or compendium data.
+
+The HTTP upload integration suite dynamically creates an original 256 MiB PDF outside Git. It exercises the actual `/api/private-documents/upload` route, verifies the stored size and streaming SHA-256, database lifecycle, duplicate handling, size enforcement, aborted-request cleanup, hostile filenames, health, and bounded upload memory. No commercial manual is used or retained.
 
 ## Project structure
 

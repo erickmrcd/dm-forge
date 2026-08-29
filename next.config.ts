@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   experimental: {
     serverActions: {
-      bodySizeLimit: `${Number(process.env.MAX_PDF_UPLOAD_MB ?? 50) + 1}mb`,
+      bodySizeLimit: "2mb",
     },
   },
 };

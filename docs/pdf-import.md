@@ -5,8 +5,11 @@ Version 0.2.1.1 provides a local, deterministic `PDF → MonsterImportCandidate 
 ## Architecture
 
 ```text
-Next.js upload action
-  → private PDF storage + SHA-256 duplicate check
+XHR raw upload with progress/cancel
+  → Node-only `/api/private-documents/upload`
+  → streaming `documents/tmp/<uuid>.part` + SHA-256 + byte limit
+  → PDF validation + fsync + atomic rename
+  → SourceDocument (STORED)
   → PostgreSQL ImportJob (QUEUED)
   → concurrency-limited local queue runner
   → Python document worker
@@ -21,7 +24,9 @@ Next.js upload action
   → Monster + MonsterSource provenance
 ```
 
-The database is the source of truth for queue and lifecycle state. A worker is not held inside an HTTP request. No Redis, RabbitMQ, Kafka, BullMQ, WebSocket, microservice, or distributed coordinator is involved.
+The database is the source of truth for queue and lifecycle state. A worker is not held inside an HTTP request and never starts before the completed file has been atomically promoted. Upload and processing are separate UI phases. No Redis, RabbitMQ, Kafka, BullMQ, WebSocket, microservice, or distributed coordinator is involved.
+
+The binary is not sent through a Server Action. The dedicated route consumes neither multipart `request.formData()` nor `File.arrayBuffer()`, never encodes PDF bytes as base64, and never builds a whole-file `Buffer`. It uses stream backpressure from the incoming request to the filesystem while retaining only fixed validation windows and the incremental hash state. Server Actions remain capped at 2 MB for ordinary mutations.
 
 The stable process boundary is JSON. The runner invokes `tools/pdf_import/process.py` with a contained document path, job directory, OCR language, timeout, cooperative cancel file, and optional debug/reuse flags. Normal logs identify document, job, page, and stage but never print full extracted content.
 
@@ -74,6 +79,7 @@ The default private layout is:
 ```text
 storage/private/
 ├── documents/       uploaded PDFs with generated UUID filenames
+│   └── tmp/         in-progress UUID `.part` files
 ├── imports/         per-job JSON, progress, errors, and worker logs
 │   └── <job>/debug/ optional development-only images/text/regions
 └── pages/           reserved private page artifacts
@@ -83,7 +89,11 @@ storage/private/
 
 Rendered working images are removed after OCR by default. With `PDF_IMPORT_DEBUG=true`, the worker retains the original render, preprocessed render, selected OCR text/metadata, and detected regions under the private job directory. Debug artifacts must be reviewed before sharing and must never become fixtures, snapshots, seeds, or Git content.
 
-Upload validation still enforces `.pdf`, a safe PDF MIME type, `%PDF-` magic bytes, non-empty content, and `MAX_PDF_UPLOAD_MB` (50 MB by default). Stored filenames are generated UUIDs and SHA-256 prevents duplicate document storage.
+Upload validation enforces `.pdf`, a safe PDF MIME type, `%PDF-` magic bytes, a trailing `%%EOF`, non-empty content, and `MAX_PDF_UPLOAD_MB` (500 MB by default). `Content-Length` can reject an obviously oversized request early, but an independent streaming counter remains authoritative and returns structured 413 JSON. Stored filenames are generated UUIDs and the inline SHA-256 prevents duplicate document storage.
+
+A successful stream is flushed before an atomic same-filesystem rename. `SourceDocument` does not exist while a `.part` is being written; `ImportJob` is created in the same later database transaction and queued only after the stored file is complete. Abort, invalid data, duplicate data, permission errors, `ENOSPC`, and other filesystem failures remove the temporary file. Expected errors return structured 400/409/413/500 responses; the XHR UI translates them into useful messages instead of surfacing `Failed to fetch`.
+
+The packaged Python worker also keeps progress updates atomic. On Windows it retries a short, bounded series of transient sharing-denial failures around `os.replace`, which can occur when the Node runner is polling `progress.json`; a persistent permission failure still stops the job and preserves its diagnostics.
 
 ## Native extraction and OCR
 
@@ -248,12 +258,14 @@ Python tests generate only original DM Forge fiction at runtime. Fast determinis
 
 The integration suite invokes installed Tesseract against raster-only PDFs and covers scanned Monster, Spell, Magic Item, Class progression, and Feat candidates, a hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. PostgreSQL integration covers provenance, hierarchy transactions, rollback, standalone subclass sources, duplicate decisions, SRD regression, and Global Search.
 
+`tests/pdf-upload-http.integration.test.ts` starts the actual Next HTTP server and dynamically writes an original synthetic 256 MiB PDF outside Git. It verifies success, stored size, SHA-256, `SourceDocument`, `ImportJob`, small-PDF regression, streaming memory bounds, structured 413 with a 1 MB test limit, abort cleanup and subsequent health, malformed data, duplicate SHA-256, Unicode/spaced filenames, and traversal/Windows-path sanitization. The large fixture and private storage are removed after the run.
+
 ## Configuration
 
 | Variable                     | Default           | Purpose                             |
 | ---------------------------- | ----------------- | ----------------------------------- |
 | `PRIVATE_STORAGE_PATH`       | `storage/private` | Contained document/job storage      |
-| `MAX_PDF_UPLOAD_MB`          | `50`              | Upload size limit                   |
+| `MAX_PDF_UPLOAD_MB`          | `500`             | Streaming upload size limit         |
 | `PDF_WORKER_PYTHON`          | `python`          | Python executable                   |
 | `PDF_PAGE_TIMEOUT_SECONDS`   | `60`              | Per-Tesseract-attempt timeout       |
 | `PDF_JOB_TIMEOUT_MINUTES`    | `120`             | Whole worker timeout                |

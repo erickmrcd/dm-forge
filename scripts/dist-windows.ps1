@@ -69,6 +69,12 @@ Write-Host "Building Next.js standalone production server..."
 & pnpm build
 Assert-Success "Next.js build"
 Copy-DirectoryContents (Join-Path $repoRoot ".next\standalone") $appDestination
+# Next file tracing can conservatively include ignored development storage when
+# a route resolves it dynamically. Private user data is never a program asset.
+$tracedPrivateStorage = Join-Path $appDestination "storage\private"
+if (Test-Path -LiteralPath $tracedPrivateStorage) {
+  Remove-Item -LiteralPath $tracedPrivateStorage -Recurse -Force
+}
 $tracedPnpmDependencies = Join-Path $repoRoot ".next\standalone\node_modules\.pnpm\node_modules"
 if (Test-Path -LiteralPath $tracedPnpmDependencies) {
   # Next's Windows standalone output keeps pnpm junctions that point back to the

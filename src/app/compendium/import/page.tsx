@@ -2,6 +2,7 @@ import Link from "next/link";
 import { FileClock } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
+import { maximumPdfMegabytes } from "@/features/pdf-import/storage";
 import { prisma } from "@/lib/prisma";
 import { UploadForm } from "./upload-form";
 
@@ -37,7 +38,7 @@ export default async function PdfImportPage({
         right to use the documents you import. Private documents and extracted content remain local
         to this installation.
       </aside>
-      <UploadForm />
+      <UploadForm maximumUploadMb={maximumPdfMegabytes()} />
       <section className="section">
         <div className="section-heading">
           <h2 className="section-title">Recent import jobs</h2>

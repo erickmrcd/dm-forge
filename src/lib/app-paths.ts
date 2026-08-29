@@ -11,6 +11,7 @@ export type AppPaths = {
   database: string;
   privateStorage: string;
   documents: string;
+  documentUploads: string;
   imports: string;
   pages: string;
   logs: string;
@@ -71,6 +72,7 @@ export function resolveAppPaths(): AppPaths {
     database: path.join(appData, "data", "postgres"),
     privateStorage,
     documents: path.join(privateStorage, "documents"),
+    documentUploads: path.join(privateStorage, "documents", "tmp"),
     imports: path.join(privateStorage, "imports"),
     pages: path.join(privateStorage, "pages"),
     logs,
@@ -108,6 +110,7 @@ export async function ensureAppDirectories(paths = resolveAppPaths()): Promise<v
     [
       paths.database,
       paths.documents,
+      paths.documentUploads,
       paths.imports,
       paths.pages,
       paths.logs,
