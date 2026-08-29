@@ -2,8 +2,6 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { z } from "zod";
-import { slugify } from "@/domain/monster";
 import { prisma } from "@/lib/prisma";
 import {
   importHighConfidenceCandidates,
@@ -43,56 +41,8 @@ import {
 } from "@/features/pdf-import/content-candidate-importer";
 import { createPdfImportRetryJob } from "@/features/pdf-import/job-control";
 import { queuePdfImportJob } from "@/features/pdf-import/runner";
-import {
-  pdfSha256,
-  removeJobArtifacts,
-  removePrivateFile,
-  sanitizeOriginalFilename,
-  storePdf,
-  validatePdfBytes,
-} from "@/features/pdf-import/storage";
-
-export type ImportActionState = { error?: string; existingJobId?: string };
-
-const uploadSchema = z.object({
-  title: z.string().trim().min(1, "Book title is required.").max(200),
-  shortName: z.string().trim().max(80).optional(),
-  publisher: z.string().trim().max(160).optional(),
-  ruleset: z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]),
-  language: z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]),
-  contentType: z.enum([
-    "MONSTERS",
-    "SPELLS",
-    "MAGIC_ITEMS",
-    "CHARACTER_CLASSES",
-    "FEATS",
-    "SPECIES",
-    "BACKGROUNDS",
-  ]),
-});
-
-type ContentType = z.infer<typeof uploadSchema>["contentType"];
-
-function importJobType(value: ContentType) {
-  return value === "SPELLS"
-    ? ("SPELL_PDF" as const)
-    : value === "MAGIC_ITEMS"
-      ? ("MAGIC_ITEM_PDF" as const)
-      : value === "CHARACTER_CLASSES"
-        ? ("CHARACTER_CLASS_PDF" as const)
-        : value === "FEATS"
-          ? ("FEAT_PDF" as const)
-          : value === "SPECIES"
-            ? ("SPECIES_PDF" as const)
-            : value === "BACKGROUNDS"
-              ? ("BACKGROUND_PDF" as const)
-              : ("MONSTER_PDF" as const);
-}
-
-function actionError(error: unknown): string {
-  console.error(error);
-  return error instanceof Error ? error.message : "The PDF import could not be started.";
-}
+import { removeJobArtifacts, removePrivateFile } from "@/features/pdf-import/storage";
+import { importJobType, type PdfContentType } from "@/features/pdf-import/upload";
 
 function reviewErrorHref(jobId: string, candidateId: string, error: unknown) {
   const message =
@@ -102,90 +52,6 @@ function reviewErrorHref(jobId: string, candidateId: string, error: unknown) {
         ? error
         : "The candidate could not be imported.";
   return `/compendium/import/jobs/${jobId}/review?candidate=${encodeURIComponent(candidateId)}&error=${encodeURIComponent(message)}`;
-}
-
-export async function createPdfImportAction(
-  _state: ImportActionState,
-  formData: FormData,
-): Promise<ImportActionState> {
-  const parsed = uploadSchema.safeParse({
-    title: formData.get("title"),
-    shortName: formData.get("shortName"),
-    publisher: formData.get("publisher"),
-    ruleset: formData.get("ruleset"),
-    language: formData.get("language"),
-    contentType: formData.get("contentType"),
-  });
-  if (!parsed.success)
-    return { error: parsed.error.issues.map((issue) => issue.message).join(" ") };
-  const upload = formData.get("document");
-  if (!(upload instanceof File)) return { error: "Select a PDF to import." };
-
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await upload.arrayBuffer());
-    validatePdfBytes(bytes, upload.name, upload.type);
-  } catch (error) {
-    return { error: actionError(error) };
-  }
-
-  const sha256 = pdfSha256(bytes);
-  const existing = await prisma.sourceDocument.findUnique({
-    where: { sha256 },
-    include: { jobs: { orderBy: { createdAt: "desc" }, take: 1 } },
-  });
-  if (existing) {
-    return {
-      error: "This document has already been imported.",
-      existingJobId: existing.jobs[0]?.id,
-    };
-  }
-
-  let stored: Awaited<ReturnType<typeof storePdf>> | undefined;
-  let jobId: string;
-  try {
-    stored = await storePdf(bytes);
-    const suffix = crypto.randomUUID().slice(0, 8);
-    const result = await prisma.$transaction(async (transaction) => {
-      const book = await transaction.sourceBook.create({
-        data: {
-          slug: `${slugify(parsed.data.title) || "private-book"}-${suffix}`,
-          title: parsed.data.title,
-          shortName: parsed.data.shortName || null,
-          publisher: parsed.data.publisher || null,
-          ruleset: parsed.data.ruleset,
-          language: parsed.data.language,
-          sourceType: "PRIVATE",
-        },
-      });
-      const document = await transaction.sourceDocument.create({
-        data: {
-          sourceBookId: book.id,
-          title: parsed.data.title,
-          originalFilename: sanitizeOriginalFilename(upload.name),
-          storedFilename: stored!.storedFilename,
-          storagePath: stored!.storagePath,
-          sha256,
-          mimeType: "application/pdf",
-          fileSize: BigInt(bytes.byteLength),
-        },
-      });
-      return transaction.importJob.create({
-        data: {
-          sourceDocumentId: document.id,
-          ocrLanguage: parsed.data.language,
-          type: importJobType(parsed.data.contentType),
-        },
-      });
-    });
-    jobId = result.id;
-    queuePdfImportJob(jobId);
-  } catch (error) {
-    if (stored) await removePrivateFile(stored.storagePath).catch(() => undefined);
-    return { error: actionError(error) };
-  }
-  revalidatePath("/compendium/import");
-  redirect(`/compendium/import/jobs/${jobId}`);
 }
 
 export async function reprocessDocumentAction(
@@ -209,7 +75,7 @@ export async function reprocessDocumentAction(
     requestedType === "FEATS" ||
     requestedType === "SPECIES" ||
     requestedType === "BACKGROUNDS"
-      ? importJobType(requestedType as ContentType)
+      ? importJobType(requestedType as PdfContentType)
       : (previousJob?.type ?? "MONSTER_PDF");
   const job = await prisma.importJob.create({
     data: {

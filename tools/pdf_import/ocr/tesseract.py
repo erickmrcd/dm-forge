@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -63,6 +64,14 @@ class TesseractOcrEngine(OcrEngine):
             raise OcrUnavailableError(
                 "OCR is unavailable because the Python package pytesseract is not installed."
             ) from error
+        configured = os.environ.get("DMFORGE_TESSERACT_EXE", "").strip()
+        if configured:
+            executable = Path(configured)
+            if not executable.is_file():
+                raise OcrUnavailableError(
+                    "OCR is unavailable because the configured bundled Tesseract executable is missing."
+                )
+            pytesseract.pytesseract.tesseract_cmd = str(executable)
         return pytesseract
 
     def availability(self) -> tuple[bool, str | None]:

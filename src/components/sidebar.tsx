@@ -18,6 +18,7 @@ import {
   BookOpen,
   Gem,
 } from "lucide-react";
+import { DMFORGE_VERSION } from "@/lib/version";
 
 const groups = [
   {
@@ -88,6 +89,7 @@ export function Sidebar() {
           </div>
         ))}
       </nav>
+      <p className="sidebar-version">DM Forge v{DMFORGE_VERSION}</p>
     </aside>
   );
 }

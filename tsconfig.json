@@ -30,5 +30,12 @@
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    ".runtime-cache",
+    "launcher/bin",
+    "launcher/obj",
+    "packaging/prisma-cli/node_modules"
+  ]
 }

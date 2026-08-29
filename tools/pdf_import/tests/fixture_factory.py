@@ -119,12 +119,14 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Generate fictional PDF-import integration fixtures.")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--mode", choices=("scanned", "hybrid"), default="scanned")
+    parser.add_argument("--mode", choices=("native", "scanned", "hybrid"), default="scanned")
     parser.add_argument("--angle", type=float, default=0)
     parser.add_argument("--orientation", type=int, choices=(0, 90, 180, 270), default=0)
     arguments = parser.parse_args()
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
-    if arguments.mode == "hybrid":
+    if arguments.mode == "native":
+        native_text_pdf(arguments.output, [ASH_CAVERN_STALKER])
+    elif arguments.mode == "hybrid":
         hybrid_pdf(arguments.output)
     else:
         scanned_pdf(arguments.output, angle=arguments.angle, orientation=arguments.orientation)

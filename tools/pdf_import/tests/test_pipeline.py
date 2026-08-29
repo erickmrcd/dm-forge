@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem, OcrPageResult
 from tools.pdf_import.extraction import extract_document
@@ -20,7 +21,32 @@ from tools.pdf_import.ocr import OcrEngine
 from tools.pdf_import.ocr.preprocessing import PreprocessedImage
 from tools.pdf_import.ocr.tesseract import TesseractOcrEngine
 from tools.pdf_import.ocr.tesseract import score_ocr_items, select_initial_psm
-from tools.pdf_import.process import run
+from tools.pdf_import.process import _atomic_json, run
+
+
+class AtomicJsonTests(unittest.TestCase):
+    def test_retries_transient_windows_replace_denial(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            destination = Path(temporary_directory) / "progress.json"
+            real_replace = __import__("os").replace
+            attempts = 0
+
+            def transient_replace(source, target):
+                nonlocal attempts
+                attempts += 1
+                if attempts < 3:
+                    raise PermissionError(5, "sharing violation")
+                real_replace(source, target)
+
+            with patch("tools.pdf_import.process.os.replace", side_effect=transient_replace):
+                _atomic_json(destination, {"stage": "EXTRACTING", "processedPages": 46})
+
+            self.assertEqual(attempts, 3)
+            self.assertEqual(
+                json.loads(destination.read_text(encoding="utf-8")),
+                {"stage": "EXTRACTING", "processedPages": 46},
+            )
+            self.assertFalse(destination.with_suffix(".json.tmp").exists())
 
 
 ASH_CAVERN_STALKER = """ASH CAVERN STALKER
