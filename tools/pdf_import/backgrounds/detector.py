@@ -15,7 +15,23 @@ from tools.pdf_import.contracts import DocumentPageLayout
 
 
 def _regions(page: DocumentPageLayout) -> list[dict]:
-    return [region for region in page.regions if region.get("relevance") != "LOW"]
+    result: list[dict] = []
+    for region in page.regions:
+        if region.get("relevance") == "LOW":
+            continue
+        if region.get("role") == "SIDEBAR":
+            values = [line.get("text", "").strip() for line in region.get("lines", [])]
+            normalized = "\n".join(plain(value) for value in values)
+            table_anchor = any(
+                anchor in normalized
+                for anchors in BACKGROUND_TABLE_ANCHORS.values()
+                for anchor in anchors
+            )
+            numeric_cells = sum(bool(re.match(r"^(?:d\s*\d+\s+)?\d+", value, re.I)) for value in values)
+            if not table_anchor and numeric_cells < 2:
+                continue
+        result.append(region)
+    return result
 
 
 def _lines(page: DocumentPageLayout) -> list[dict]:
@@ -32,7 +48,7 @@ def _page_fragments(page: DocumentPageLayout) -> list[dict]:
     value: list[dict] = []
     for region in _regions(page):
         useful = [line for line in region.get("lines", []) if line.get("relevance") != "LOW"]
-        value.extend(fragments(page.page_number, useful, region))
+        value.extend(fragments(page.page_number, useful, region, include_items=True))
     return sorted(value, key=lambda item: (item["readingOrder"], item["y"], item["x"]))
 
 
@@ -68,6 +84,15 @@ def _foreign_start(lines: list[dict]) -> bool:
     species_term = any(re.match(rf"^{anchor}(?:\s*:|\s*$)", line) for anchor in SPECIES_ENTITY_ANCHORS for line in text.splitlines())
     fields = sum(any(anchor in text for anchor in anchors) for anchors in SPECIES_FIELD_ANCHORS.values())
     return species_term and fields >= 2
+
+
+def _continuation_signal(lines: list[dict]) -> bool:
+    text = "\n".join(plain(line.get("text", "")) for line in lines)
+    return any(
+        anchor in text
+        for anchors in (*BACKGROUND_FIELD_ANCHORS.values(), *BACKGROUND_TABLE_ANCHORS.values())
+        for anchor in anchors
+    )
 
 
 def _candidate(page: DocumentPageLayout, lines: list[dict], signals: dict[str, bool]) -> dict:
@@ -123,7 +148,20 @@ class BackgroundSectionDetector:
                 and current["sourcePageEnd"] - current["sourcePageStart"] < 5
                 and not _foreign_start(lines)
             ):
-                _append(current, page)
+                if _continuation_signal(lines):
+                    _append(current, page)
+                else:
+                    current["forceReview"] = True
+                    current["possibleContinuation"] = {
+                        "pageNumber": page.page_number,
+                        "confidence": 0.5,
+                        "signals": {
+                            "adjacentPage": True,
+                            "domainAnchor": False,
+                            "foreignEntity": False,
+                        },
+                    }
+                    current = None
                 continue
             current = None
         return candidates

@@ -16,7 +16,17 @@ from tools.pdf_import.contracts import DocumentPageLayout
 
 
 def _useful_regions(page: DocumentPageLayout) -> list[dict]:
-    return [region for region in page.regions if region.get("relevance") != "LOW"]
+    result: list[dict] = []
+    for region in page.regions:
+        if region.get("relevance") == "LOW":
+            continue
+        if region.get("role") == "SIDEBAR":
+            values = [line.get("text", "").strip() for line in region.get("lines", [])]
+            numeric_cells = sum(bool(re.fullmatch(r"[+\-]?\d+(?:d\d+)?", value)) for value in values[1:])
+            if len(values) < 3 or numeric_cells < 2:
+                continue
+        result.append(region)
+    return result
 
 
 def _page_lines(page: DocumentPageLayout) -> list[dict]:
@@ -33,7 +43,7 @@ def _page_fragments(page: DocumentPageLayout) -> list[dict]:
     result: list[dict] = []
     for region in _useful_regions(page):
         lines = [line for line in region.get("lines", []) if line.get("relevance") != "LOW"]
-        result.extend(fragments(page.page_number, lines, region))
+        result.extend(fragments(page.page_number, lines, region, include_items=True))
     return sorted(result, key=lambda item: (item["readingOrder"], item["y"], item["x"]))
 
 
@@ -167,13 +177,27 @@ class ClassSectionDetector:
                     current = None
                     state = "OUTSIDE_CLASS"
                     continue
-                _append_page(current, page)
                 next_state = _section_state(lines)
-                if next_state == "IN_CLASS_HEADER" and state in ("IN_CLASS_FEATURES", "IN_SUBCLASS"):
-                    # Prose-only pages may legitimately continue a long feature, but the
-                    # uncertain transition must remain visible in Review.
+                if next_state == "IN_CLASS_HEADER" and state in (
+                    "IN_CLASS_PROGRESSION",
+                    "IN_CLASS_FEATURES",
+                    "IN_SUBCLASS",
+                ):
                     current["forceReview"] = True
+                    current["possibleContinuation"] = {
+                        "pageNumber": page.page_number,
+                        "confidence": 0.55,
+                        "signals": {
+                            "adjacentPage": True,
+                            "domainAnchor": False,
+                            "newClass": False,
+                        },
+                    }
+                    current = None
+                    state = "OUTSIDE_CLASS"
+                    continue
                 else:
+                    _append_page(current, page)
                     state = next_state
                 continue
             if _standalone_subclass(lines):

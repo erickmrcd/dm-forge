@@ -1,4 +1,4 @@
-# Private monster PDF import
+# Private compendium PDF import
 
 Version 0.2.1.1 provides a local, deterministic `PDF → MonsterImportCandidate → Monster` workflow hardened for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
 
@@ -31,6 +31,8 @@ The binary is not sent through a Server Action. The dedicated route consumes nei
 The stable process boundary is JSON. The runner invokes `tools/pdf_import/process.py` with a contained document path, job directory, OCR language, timeout, cooperative cancel file, and optional debug/reuse flags. Normal logs identify document, job, page, and stage but never print full extracted content.
 
 Monster statblocks are parsed region-first. Six-column English (`STR DEX CON INT WIS CHA`) and Spanish (`FUE DES CON INT SAB CAR`) ability grids use word bounding boxes as their primary source, so score/modifier cells do not depend on generic PDF reading order. A deterministic text fallback remains available when coordinates are incomplete. Monster names are selected from headings spatially associated with the classification and core AC/HP/Speed anchors rather than from the largest heading on the page.
+
+All adapters receive a parser-only normalized view. It canonicalizes Unicode minus/dashes, non-breaking spaces, soft hyphens, compatibility ligatures, and spacing inside dice tokens. A split word is rejoined only when adjacent lower-case text stays on the same page/region and the two lines meet the detected column edges. Stored page items, source fragments, and `rawText` retain the original extraction.
 
 ## Required local environment
 
@@ -189,7 +191,7 @@ type SourceFragment = {
 
 `MonsterBlockDetector` identifies likely 5e structures. `MonsterStatBlockParser` deterministically extracts identity, defenses, speed, abilities, CR/XP, traits, actions, reactions, legendary/lair actions, regional effects, and spellcasting descriptions. It accepts benign OCR spacing loss such as `CHA7` without changing the numeric value.
 
-Validation preserves suspicious source values and reports invalid fields or warnings. Confidence combines required fields, structure, OCR quality, and validation penalties. Low confidence, invalid data, layout ambiguity, uncertain continuation, duplicates, and warnings all route to human review. Only parsed, high-confidence, non-duplicate candidates qualify for bulk import.
+Validation preserves suspicious source values and reports invalid fields or warnings. Confidence combines required fields, parser structure, and extraction/OCR evidence without validation penalties; per-field factors explain the global score. Low confidence, invalid data, layout ambiguity, uncertain continuation, duplicates, and warnings independently route to human review. Only parsed, high-confidence, valid, non-duplicate candidates qualify for bulk import.
 
 ## Durable job lifecycle
 
@@ -243,9 +245,13 @@ Spell parsing structures level, school, V/S/M, concentration, ritual, higher lev
 
 Class progression parsing groups source fragments by page and vertical proximity, identifies header x-coordinates, and assigns each row cell to the nearest column. `Level`, proficiency bonus, and features receive stable fields; every other header/value pair remains in `progressionData`. Each row has dedicated confidence. Non-increasing, duplicate, or out-of-range levels are invalid; gaps are warnings routed to Review because OCR may have dropped a row.
 
+Table candidates retain nested word items even when PyMuPDF or Tesseract reports a complete visual row as one text line. Header geometry is page-local, so a table on one page cannot reinterpret later `Level N` feature headings as progression rows. Narrow numeric table columns remain eligible while unrelated prose sidebars are excluded from the principal hierarchical candidate.
+
 `FeatBlockDetector` prefers an entry name, prerequisite heading, and descriptive prose. Feats without prerequisites can use emphasized short headings plus substantial prose at lower confidence. These thresholds reject short index/list/table rows. Its continuation detector can join adjacent prose pages but stops at a new complete feat. Both adapters preserve ordered page/bounding-box/text fragments and use the same native/OCR/hybrid extraction path as older content types.
 
 Standalone subclasses normalize their detected parent name and match only classes in the same ruleset. One match is proposed; no match or multiple matches remain `NEEDS_REVIEW` and require an explicit parent selection. Class candidates must be approved as a hierarchy, while high-confidence feats retain bulk import.
+
+The persisted Class candidate corresponds to the logical `ClassImportCandidate { class, progression, features, subclasses, source, confidence, warnings }` boundary. For schema compatibility, core `class` fields are the top-level fields of typed `parsedData`; progression/features/subclasses remain nested there, while source fragments, page range, confidence factors, validation errors, and warnings use dedicated candidate columns. Approval writes the complete hierarchy and provenance in one transaction.
 
 ## Tests
 
@@ -285,6 +291,6 @@ The integration suite invokes installed Tesseract against raster-only PDFs and c
 - Decorative progression tables can shift OCR cells into adjacent columns and require Review correction.
 - Nonstandard homebrew class chapters and highly fragmented features may not be detected or may need manual level/page correction.
 - PDF review uses the browser's inline viewer; there is no custom annotation layer.
-- Species, backgrounds, character building, level-up automation, arbitrary complex tables, and executable rules remain out of scope.
+- Character building, level-up automation, arbitrary complex tables, and executable rules remain out of scope.
 
 For a failed or interrupted job, start with the UI message, then inspect `worker.log`, `error.json`, and—only when debug mode was explicitly enabled—the private debug directory. Never attach private artifacts to a public report without reviewing their content.

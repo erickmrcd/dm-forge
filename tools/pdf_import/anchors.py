@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import unicodedata
 
+from tools.pdf_import.normalization import normalize_token
+
 
 def plain(value: str) -> str:
     return "".join(
         character
-        for character in unicodedata.normalize("NFKD", value.lower())
+        for character in unicodedata.normalize("NFKD", normalize_token(value).lower())
         if not unicodedata.combining(character)
     )
 

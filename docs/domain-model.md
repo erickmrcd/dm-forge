@@ -95,7 +95,7 @@ Class and feature relationships use restrictive deletion. Removing a class with 
 - `MonsterSource` joins a Monster to a book and optional document/page range with ruleset and import method.
 - `SpellImportCandidate` and `MagicItemImportCandidate` mirror the audit/provenance lifecycle without weakening their parsed-data schemas.
 - `SpellSource` and `MagicItemSource` preserve book, optional document, page range, ruleset, and import method. Reprints add source rows rather than silently overwriting an entity.
-- `ClassImportCandidate` preserves hierarchical class/subclass payloads, granular fragments, parser version, duplicate matches, optional parent match, and eventual imported class or subclass.
+- `ClassImportCandidate` preserves the logical `{ class, progression, features, subclasses, source, confidence, warnings }` payload without duplicating source text. Core class fields plus `progression`, class `features`, and nested `subclasses[].features` live in typed `parsedData`; `sourcePageStart`, `sourcePageEnd`, geometric `sourceFragments`, `fieldConfidence`, global `confidence`, validation errors, and warnings are audited candidate columns. Standalone subclasses use the same model with an explicit parent match.
 - `FeatImportCandidate` preserves the same audited lifecycle for descriptive feats.
 - `ClassSource`, `SubclassSource`, and `FeatSource` allow independent source books/documents and page ranges; feature records retain their own page provenance.
 

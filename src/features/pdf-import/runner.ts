@@ -7,7 +7,14 @@ import { ensureAppDirectories, isPackagedRuntime, resolveAppPaths } from "../../
 import { prisma } from "../../lib/prisma";
 import { reconcileStalePdfImportJobs } from "./job-control";
 import { ACTIVE_IMPORT_STATUSES, pdfImportMaxConcurrency } from "./job-policy";
+import { importPipelineFailureCode } from "./import-errors";
 import { normalizedMonsterName } from "./monster-data";
+import { normalizedImportProgress } from "./progress-counters";
+import {
+  persistedCandidateStatus,
+  relevantHierarchyDuplicateId,
+  uniqueDuplicateId,
+} from "./candidate-status";
 import { workerResultSchema, type WorkerResult } from "./schemas";
 import { ensurePrivateStorage, jobStorageDirectory, resolvePrivatePath } from "./storage";
 import { resolvePdfWorkerInvocation } from "./worker-runtime";
@@ -65,30 +72,12 @@ async function synchronizeProgress(jobId: string, progressPath: string): Promise
   }
   const stage = typeof value.stage === "string" ? (value.stage as ImportJobStatus) : undefined;
   const status = stage && ACTIVE_STAGES.has(stage) ? stage : undefined;
-  const integer = (key: string) =>
-    typeof value[key] === "number" && Number.isInteger(value[key])
-      ? (value[key] as number)
-      : undefined;
+  const counters = normalizedImportProgress(value);
   await prisma.importJob.updateMany({
     where: { id: jobId, status: { notIn: TERMINAL_STATUSES } },
     data: {
       status,
-      totalPages: integer("totalPages"),
-      processedPages: integer("processedPages"),
-      currentPage: integer("currentPage") ?? integer("processedPages"),
-      nativePages: integer("nativePages"),
-      ocrPages: integer("ocrPages"),
-      failedPages: integer("failedPages"),
-      detectedCandidates: integer("detectedCandidates"),
-      detectedClasses: integer("detectedClasses"),
-      detectedSubclasses: integer("detectedSubclasses"),
-      detectedSpecies: integer("detectedSpecies"),
-      detectedVariants: integer("detectedVariants"),
-      detectedBackgrounds: integer("detectedBackgrounds"),
-      detectedFeatures: integer("detectedFeatures"),
-      characteristicTables: integer("characteristicTables"),
-      progressionRows: integer("progressionRows"),
-      warningCount: integer("warningCount"),
+      ...counters,
       lastHeartbeatAt: new Date(),
     },
   });
@@ -101,6 +90,33 @@ function workerError(errorPath: string, fallback: string): string {
   } catch {
     return fallback;
   }
+}
+
+async function recordUnexpectedJobFailure(jobId: string, error: unknown): Promise<void> {
+  const code = importPipelineFailureCode(error);
+  const errorType = error instanceof Error ? error.name : "UnknownError";
+  console.error(`job=${jobId} stage=persist error=${errorType} code=${code}`);
+  const job = await prisma.importJob.findUnique({
+    where: { id: jobId },
+    select: { sourceDocumentId: true },
+  });
+  if (!job) return;
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.importJob.updateMany({
+      where: { id: jobId, status: { notIn: TERMINAL_STATUSES } },
+      data: {
+        status: "FAILED",
+        completedAt: now,
+        lastHeartbeatAt: now,
+        errorMessage: `${code}: The import pipeline could not persist the worker result. Retry the job and inspect the private worker log.`,
+      },
+    }),
+    prisma.sourceDocument.updateMany({
+      where: { id: job.sourceDocumentId, processingStatus: "PROCESSING" },
+      data: { processingStatus: "FAILED" },
+    }),
+  ]);
 }
 
 export async function processPdfImportJob(jobId: string): Promise<void> {
@@ -324,9 +340,12 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
                     },
                     select: { id: true, normalizedName: true },
                   });
-  const duplicateByName = new Map(
-    duplicates.map((monster) => [monster.normalizedName, monster.id]),
-  );
+  const duplicateIdsByName = new Map<string, string[]>();
+  for (const duplicate of duplicates) {
+    const ids = duplicateIdsByName.get(duplicate.normalizedName) ?? [];
+    ids.push(duplicate.id);
+    duplicateIdsByName.set(duplicate.normalizedName, ids);
+  }
 
   await prisma.$transaction(async (transaction) => {
     if (job.type === "SPELL_PDF") {
@@ -345,9 +364,21 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
       await transaction.monsterImportCandidate.deleteMany({ where: { importJobId: job.id } });
     }
     for (const candidate of result.candidates) {
-      const duplicateId = duplicateByName.get(
-        normalizedMonsterName(candidateName(candidate.parsedData)),
-      );
+      const duplicateMatches =
+        duplicateIdsByName.get(normalizedMonsterName(candidateName(candidate.parsedData))) ?? [];
+      const duplicateId = uniqueDuplicateId(duplicateMatches);
+      const duplicateWarnings =
+        duplicateMatches.length > 1
+          ? [
+              {
+                severity: "WARNING",
+                field: "name",
+                code: "AMBIGUOUS_DUPLICATE",
+                message:
+                  "More than one existing entry has this normalized name and ruleset; no overwrite or source attachment was selected automatically.",
+              },
+            ]
+          : [];
       const data = {
         importJobId: job.id,
         sourcePageStart: candidate.sourcePageStart,
@@ -360,27 +391,46 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
         confidence: candidate.confidence,
         confidenceLevel: candidate.confidenceLevel,
         continuationConfidence: candidate.continuationConfidence,
-        status:
-          candidate.status === "FAILED"
-            ? ("FAILED" as const)
-            : duplicateId
-              ? ("NEEDS_REVIEW" as const)
-              : candidate.status,
+        status: candidate.status,
         validationErrors: candidate.validationErrors,
         warnings: candidate.warnings,
         parserVersion: result.parserVersion,
       };
       if (job.type === "SPELL_PDF") {
         await transaction.spellImportCandidate.create({
-          data: { ...data, duplicateSpellId: duplicateId },
+          data: {
+            ...data,
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(duplicateId || duplicateWarnings.length),
+            ),
+            warnings: [...candidate.warnings, ...duplicateWarnings],
+            duplicateSpellId: duplicateId,
+          },
         });
       } else if (job.type === "MAGIC_ITEM_PDF") {
         await transaction.magicItemImportCandidate.create({
-          data: { ...data, duplicateMagicItemId: duplicateId },
+          data: {
+            ...data,
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(duplicateId || duplicateWarnings.length),
+            ),
+            warnings: [...candidate.warnings, ...duplicateWarnings],
+            duplicateMagicItemId: duplicateId,
+          },
         });
       } else if (job.type === "FEAT_PDF") {
         await transaction.featImportCandidate.create({
-          data: { ...data, duplicateFeatId: duplicateId },
+          data: {
+            ...data,
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(duplicateId || duplicateWarnings.length),
+            ),
+            warnings: [...candidate.warnings, ...duplicateWarnings],
+            duplicateFeatId: duplicateId,
+          },
         });
       } else if (job.type === "CHARACTER_CLASS_PDF") {
         if (!("candidateKind" in candidate.parsedData)) {
@@ -420,17 +470,28 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
                 },
               ]
             : [];
+        const relevantDuplicateId = relevantHierarchyDuplicateId(
+          classData.candidateKind,
+          duplicateId,
+          duplicateSubclass?.id,
+        );
         await transaction.classImportCandidate.create({
           data: {
             ...data,
             candidateKind: classData.candidateKind,
-            status:
-              data.status === "FAILED"
-                ? "FAILED"
-                : duplicateId || duplicateSubclass || relationshipWarnings.length
-                  ? "NEEDS_REVIEW"
-                  : data.status,
-            warnings: [...candidate.warnings, ...relationshipWarnings],
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(
+                relevantDuplicateId ||
+                relationshipWarnings.length ||
+                (isClass && duplicateWarnings.length),
+              ),
+            ),
+            warnings: [
+              ...candidate.warnings,
+              ...(isClass ? duplicateWarnings : []),
+              ...relationshipWarnings,
+            ],
             duplicateClassId: isClass ? duplicateId : undefined,
             duplicateSubclassId: duplicateSubclass?.id,
             matchedParentClassId,
@@ -475,17 +536,28 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
                 },
               ]
             : [];
+        const relevantDuplicateId = relevantHierarchyDuplicateId(
+          speciesData.candidateKind,
+          duplicateId,
+          duplicateVariant?.id,
+        );
         await transaction.speciesImportCandidate.create({
           data: {
             ...data,
             candidateKind: speciesData.candidateKind,
-            status:
-              data.status === "FAILED"
-                ? "FAILED"
-                : duplicateId || duplicateVariant || relationshipWarnings.length
-                  ? "NEEDS_REVIEW"
-                  : data.status,
-            warnings: [...candidate.warnings, ...relationshipWarnings],
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(
+                relevantDuplicateId ||
+                relationshipWarnings.length ||
+                (isSpecies && duplicateWarnings.length),
+              ),
+            ),
+            warnings: [
+              ...candidate.warnings,
+              ...(isSpecies ? duplicateWarnings : []),
+              ...relationshipWarnings,
+            ],
             duplicateSpeciesId: isSpecies ? duplicateId : undefined,
             duplicateVariantId: duplicateVariant?.id,
             matchedParentSpeciesId,
@@ -522,19 +594,25 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
         await transaction.backgroundImportCandidate.create({
           data: {
             ...data,
-            status:
-              data.status === "FAILED"
-                ? "FAILED"
-                : duplicateId || featWarnings.length
-                  ? "NEEDS_REVIEW"
-                  : data.status,
-            warnings: [...candidate.warnings, ...featWarnings],
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(duplicateId || duplicateWarnings.length || featWarnings.length),
+            ),
+            warnings: [...candidate.warnings, ...duplicateWarnings, ...featWarnings],
             duplicateBackgroundId: duplicateId,
           },
         });
       } else {
         await transaction.monsterImportCandidate.create({
-          data: { ...data, duplicateMonsterId: duplicateId },
+          data: {
+            ...data,
+            status: persistedCandidateStatus(
+              candidate.status,
+              Boolean(duplicateId || duplicateWarnings.length),
+            ),
+            warnings: [...candidate.warnings, ...duplicateWarnings],
+            duplicateMonsterId: duplicateId,
+          },
         });
       }
     }
@@ -626,7 +704,13 @@ export async function runPdfImportQueue(preferredJobId?: string): Promise<void> 
         continue;
       }
       emptyPolls = 0;
-      await Promise.all(queued.map((queuedJob) => processPdfImportJob(queuedJob.id)));
+      await Promise.all(
+        queued.map((queuedJob) =>
+          processPdfImportJob(queuedJob.id).catch((error: unknown) =>
+            recordUnexpectedJobFailure(queuedJob.id, error),
+          ),
+        ),
+      );
     }
   } finally {
     await lock.handle.close();
@@ -636,15 +720,7 @@ export async function runPdfImportQueue(preferredJobId?: string): Promise<void> 
 
 export function queuePdfImportJob(jobId: string): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(jobId)) throw new Error("Invalid import job identifier.");
-  const recordFailure = (error: Error) =>
-    prisma.importJob.updateMany({
-      where: { id: jobId, status: "QUEUED" },
-      data: {
-        status: "FAILED",
-        completedAt: new Date(),
-        errorMessage: `The local PDF queue runner could not start: ${error.message}`,
-      },
-    });
+  const recordFailure = (error: Error) => recordUnexpectedJobFailure(jobId, error);
 
   if (isPackagedRuntime()) {
     void runPdfImportQueue(jobId).catch((error: unknown) =>

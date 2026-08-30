@@ -15,7 +15,11 @@ from tools.pdf_import.contracts import DocumentPageLayout
 
 
 def _regions(page: DocumentPageLayout) -> list[dict]:
-    return [region for region in page.regions if region.get("relevance") != "LOW"]
+    return [
+        region
+        for region in page.regions
+        if region.get("relevance") != "LOW" and region.get("role") != "SIDEBAR"
+    ]
 
 
 def _lines(page: DocumentPageLayout) -> list[dict]:
@@ -90,6 +94,15 @@ def _foreign_start(lines: list[dict]) -> bool:
     return background_term and fields >= 2
 
 
+def _continuation_signal(lines: list[dict]) -> bool:
+    text = "\n".join(plain(line.get("text", "")) for line in lines)
+    return any(
+        anchor in text
+        for anchors in (*SPECIES_FIELD_ANCHORS.values(), *SPECIES_VARIANT_ANCHORS.values())
+        for anchor in anchors
+    )
+
+
 def _candidate(page: DocumentPageLayout, lines: list[dict], signals: dict[str, bool], kind: str) -> dict:
     source_fragments = _page_fragments(page)
     confidences = [line.get("confidence") for line in lines if isinstance(line.get("confidence"), (int, float))]
@@ -161,7 +174,20 @@ class SpeciesSectionDetector:
                 and current["sourcePageEnd"] - current["sourcePageStart"] < 7
                 and not _foreign_start(lines)
             ):
-                _append(current, page)
+                if _continuation_signal(lines):
+                    _append(current, page)
+                else:
+                    current["forceReview"] = True
+                    current["possibleContinuation"] = {
+                        "pageNumber": page.page_number,
+                        "confidence": 0.5,
+                        "signals": {
+                            "adjacentPage": True,
+                            "domainAnchor": False,
+                            "foreignEntity": False,
+                        },
+                    }
+                    current = None
                 continue
             current = None
         return candidates

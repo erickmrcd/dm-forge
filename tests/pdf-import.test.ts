@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 import { normalizedMonsterName, validateCandidate } from "../src/features/pdf-import/monster-data";
 import { resolvePathInsideRoot } from "../src/features/pdf-import/private-path";
 import { pdfImportMaxConcurrency } from "../src/features/pdf-import/job-policy";
+import { normalizedImportProgress } from "../src/features/pdf-import/progress-counters";
+import { importPipelineFailureCode } from "../src/features/pdf-import/import-errors";
+import {
+  persistedCandidateStatus,
+  relevantHierarchyDuplicateId,
+  uniqueDuplicateId,
+} from "../src/features/pdf-import/candidate-status";
 import type { CandidateMonsterData } from "../src/features/pdf-import/schemas";
 
 const candidate: CandidateMonsterData = {
@@ -90,5 +97,48 @@ describe("PDF import domain helpers", () => {
     expect(pdfImportMaxConcurrency()).toBe(2);
     if (previous === undefined) delete process.env.PDF_IMPORT_MAX_CONCURRENCY;
     else process.env.PDF_IMPORT_MAX_CONCURRENCY = previous;
+  });
+
+  it("does not treat a root-name collision as a child duplicate", () => {
+    expect(relevantHierarchyDuplicateId("SUBCLASS", "same-name-class", undefined)).toBeUndefined();
+    expect(relevantHierarchyDuplicateId("VARIANT", "same-name-species", undefined)).toBeUndefined();
+    expect(relevantHierarchyDuplicateId("CLASS", "existing-class", undefined)).toBe(
+      "existing-class",
+    );
+    expect(persistedCandidateStatus("PARSED", false)).toBe("PARSED");
+    expect(persistedCandidateStatus("PARSED", true)).toBe("NEEDS_REVIEW");
+    expect(uniqueDuplicateId(["one"])).toBe("one");
+    expect(uniqueDuplicateId(["one", "two"])).toBeUndefined();
+  });
+
+  it("uses structured codes for invalid worker results", () => {
+    expect(importPipelineFailureCode(new SyntaxError("bad json"))).toBe(
+      "WORKER_RESULT_INVALID_JSON",
+    );
+    const schemaError = new Error("bad schema");
+    schemaError.name = "ZodError";
+    expect(importPipelineFailureCode(schemaError)).toBe("WORKER_RESULT_SCHEMA_INVALID");
+  });
+
+  it("clamps inconsistent progress counters before persistence", () => {
+    expect(
+      normalizedImportProgress({
+        totalPages: 10,
+        processedPages: 14,
+        currentPage: 12,
+        nativePages: 8,
+        ocrPages: 8,
+        failedPages: -1,
+        detectedCandidates: -2,
+      }),
+    ).toMatchObject({
+      totalPages: 10,
+      processedPages: 10,
+      currentPage: 10,
+      nativePages: 8,
+      ocrPages: 2,
+      failedPages: 0,
+      detectedCandidates: undefined,
+    });
   });
 });

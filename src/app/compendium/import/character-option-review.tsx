@@ -13,22 +13,9 @@ import {
   importHighConfidenceFeatAction,
   rejectContentCandidateAction,
 } from "./actions";
+import { ReviewDiagnostics } from "./review-diagnostics";
 
 const pending = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
-
-function issueList(value: unknown): Array<{ field: string; message: string }> {
-  return Array.isArray(value)
-    ? value.filter(
-        (item): item is { field: string; message: string } =>
-          typeof item === "object" &&
-          item !== null &&
-          "field" in item &&
-          typeof item.field === "string" &&
-          "message" in item &&
-          typeof item.message === "string",
-      )
-    : [];
-}
 
 function Field({
   label,
@@ -444,13 +431,11 @@ export async function CharacterOptionReview({
               </div>
               <span className="badge">{base.sourceDocument.sourceBook?.title}</span>
             </div>
-            {[...issueList(selected.validationErrors), ...issueList(selected.warnings)].map(
-              (issue, index) => (
-                <p className="form-warning" key={`${issue.field}-${index}`}>
-                  <strong>{issue.field}:</strong> {issue.message}
-                </p>
-              ),
-            )}
+            <ReviewDiagnostics
+              validationErrors={selected.validationErrors}
+              warnings={selected.warnings}
+              fieldConfidence={selected.fieldConfidence}
+            />
             <form action={approveContentCandidateAction.bind(null, selected.id)}>
               <input
                 type="hidden"

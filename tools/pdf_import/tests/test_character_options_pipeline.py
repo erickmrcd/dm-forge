@@ -136,6 +136,41 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(parsed["progression"][0]["progressionData"], {"Wards": "2"})
         self.assertTrue(all("tableConfidence" in row for row in parsed["progression"]))
 
+    def test_native_line_items_preserve_table_columns_and_rows(self):
+        rows = [
+            [("Level", 40), ("Proficiency", 110), ("Bonus", 178), ("Features", 270), ("Resource", 450)],
+            [("1", 40), ("+2", 110), ("Feature", 270), ("A", 320), ("2", 450)],
+            [("2", 40), ("+2", 110), ("Feature", 270), ("B", 320), ("2", 450)],
+        ]
+        table_items = [
+            DocumentTextItem(
+                text=text,
+                x=x,
+                y=80 + row_index * 25,
+                width=max(12, len(text) * 6),
+                height=11,
+                block=8,
+                line=row_index,
+                confidence=0.95,
+            )
+            for row_index, row in enumerate(rows)
+            for text, x in row
+        ]
+        header = WARDEN_HEADER.split("Level Proficiency Bonus", 1)[0]
+        value = DocumentPageLayout(1, 612, 792, "NATIVE", items(header, 1, start_y=180) + table_items)
+        normalize_document_layout([value])
+        _candidate, parsed = self.parse([value])
+        self.assertEqual(
+            [
+                (row["level"], row["proficiencyBonus"], row["featureNames"], row["progressionData"])
+                for row in parsed["progression"]
+            ],
+            [
+                (1, 2, ["Feature A"], {"Resource": "2"}),
+                (2, 2, ["Feature B"], {"Resource": "2"}),
+            ],
+        )
+
     def test_feature_levels_multipage_and_provenance(self):
         _candidate, parsed = self.parse([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES)])
         feature = next(item for item in parsed["features"] if item["name"] == "Guardian's Mark")
@@ -170,6 +205,50 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(parsed["name"], "WARDEN")
         self.assertIn("Earthen Step", [feature["name"] for feature in parsed["features"]])
 
+    def test_sidebar_does_not_contaminate_class_candidate(self):
+        sidebar = "\n".join(
+            [
+                "SIDEBAR",
+                "Rumor one",
+                "Rumor two",
+                "Rumor three",
+                "Rumor four",
+                "Rumor five",
+                "Rumor six",
+                "Rumor seven",
+            ]
+        )
+        value = DocumentPageLayout(
+            1,
+            612,
+            792,
+            "NATIVE",
+            items(WARDEN_HEADER, 1, x=35, width=240)
+            + items(sidebar, 2, x=455, width=100),
+        )
+        normalize_document_layout([value])
+        candidate = ClassSectionDetector().detect([value])[0]
+        self.assertNotIn("Rumor", candidate["rawText"])
+
+    def test_new_chapter_is_not_joined_as_class_continuation(self):
+        chapter = "\n".join(
+            [
+                "CHAPTER FOUR",
+                "THE GLASS MARSH",
+                "Travelers tell an unrelated tale.",
+                "This prose contains no class structure.",
+                "A bridge crosses the water.",
+                "Lanterns mark the road.",
+                "Birds gather at dusk.",
+                "The watch closes the gate.",
+            ]
+        )
+        detected = ClassSectionDetector().detect(
+            [page(1, WARDEN_HEADER + "\n" + WARDEN_FEATURES), page(2, chapter)]
+        )
+        self.assertEqual(detected[0]["sourcePageEnd"], 1)
+        self.assertEqual(detected[0]["possibleContinuation"]["pageNumber"], 2)
+
     def test_standalone_subclass_detects_parent(self):
         candidate, parsed = self.parse([page(34, SUPPLEMENT)])
         self.assertEqual(candidate["candidateKind"], "SUBCLASS")
@@ -192,6 +271,14 @@ class CharacterClassPipelineTests(unittest.TestCase):
             self.assertEqual(result["stats"]["nativePages"], 4)
             self.assertEqual(result["stats"]["detectedClasses"], 2)
             self.assertEqual([candidate["parsedData"]["name"] for candidate in result["candidates"]], ["WARDEN", "BARD"])
+            candidate = result["candidates"][0]
+            self.assertEqual(candidate["parsedData"]["hitDie"], 10)
+            self.assertTrue(candidate["parsedData"]["features"])
+            self.assertTrue(candidate["parsedData"]["subclasses"])
+            self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (1, 3))
+            self.assertTrue(candidate["sourceFragments"])
+            self.assertIn("confidence", candidate)
+            self.assertIn("warnings", candidate)
 
 
 class FeatPipelineTests(unittest.TestCase):
