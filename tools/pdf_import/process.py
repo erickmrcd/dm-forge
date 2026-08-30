@@ -36,6 +36,7 @@ from tools.pdf_import.spells.validator import validate_spell
 from tools.pdf_import.magic_items import MagicItemBlockDetector, MagicItemBlockParser
 from tools.pdf_import.magic_items.confidence import score_magic_item
 from tools.pdf_import.magic_items.validator import validate_magic_item
+from tools.pdf_import.normalization import candidate_for_parsing
 from tools.pdf_import.ocr import ImagePreprocessor, OcrUnavailableError, TesseractOcrEngine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -249,10 +250,11 @@ def run(
     candidates = []
     for detected_candidate in detected:
         try:
+            parsing_candidate = candidate_for_parsing(detected_candidate)
             parsed = (
-                parser.parse_candidate(detected_candidate)
+                parser.parse_candidate(parsing_candidate)
                 if hasattr(parser, "parse_candidate")
-                else parser.parse(detected_candidate["rawText"])
+                else parser.parse(parsing_candidate["rawText"])
             )
             issues = validator(parsed)
             existing_issues = {(item["field"], item["code"]) for item in issues}

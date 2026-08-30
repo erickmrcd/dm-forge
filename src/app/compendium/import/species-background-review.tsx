@@ -15,22 +15,10 @@ import {
   importHighConfidenceSpeciesAction,
   rejectContentCandidateAction,
 } from "./actions";
+import { ReviewDiagnostics } from "./review-diagnostics";
 
 const pending = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
-
-function issues(value: unknown): Array<{ field: string; message: string }> {
-  if (!Array.isArray(value)) return [];
-  return value.filter(
-    (item): item is { field: string; message: string } =>
-      !!item &&
-      typeof item === "object" &&
-      "field" in item &&
-      "message" in item &&
-      typeof item.field === "string" &&
-      typeof item.message === "string",
-  );
-}
 
 function TextField({
   label,
@@ -449,13 +437,11 @@ export async function SpeciesBackgroundReview({
               </div>
               <span className="badge">{job.sourceDocument.sourceBook?.title}</span>
             </div>
-            {[...issues(selected.validationErrors), ...issues(selected.warnings)].map(
-              (issue, index) => (
-                <p className="form-warning" key={`${issue.field}-${index}`}>
-                  <strong>{issue.field}:</strong> {issue.message}
-                </p>
-              ),
-            )}
+            <ReviewDiagnostics
+              validationErrors={selected.validationErrors}
+              warnings={selected.warnings}
+              fieldConfidence={selected.fieldConfidence}
+            />
             <form action={approveContentCandidateAction.bind(null, selected.id)}>
               <input
                 type="hidden"

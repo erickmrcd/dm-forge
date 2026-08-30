@@ -69,7 +69,10 @@ def validate_monster(monster: dict[str, Any]) -> list[dict[str, str]]:
         for entry in monster.get(field, [])
         if isinstance(entry, dict)
     )
-    for dc in (int(value) for value in re.findall(r"\bDC\s*(\d+)\b", descriptive_text, re.I)):
+    for dc in (
+        int(value)
+        for value in re.findall(r"\b(?:DC|CD)\s*(\d+)\b", descriptive_text, re.I)
+    ):
         if dc < 5 or dc > 30:
             issues.append(issue("WARNING", "entries", "UNUSUAL_DC", f"Detected an unusual save DC: {dc}."))
     for bonus in (int(value) for value in re.findall(r"([+-]\d+)\s+to hit", descriptive_text, re.I)):

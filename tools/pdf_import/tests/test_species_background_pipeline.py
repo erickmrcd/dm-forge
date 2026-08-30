@@ -219,6 +219,25 @@ class SpeciesPipelineTests(unittest.TestCase):
         names = [SpeciesSectionParser().parse_candidate(candidate)["name"] for candidate in detected]
         self.assertEqual(names, ["EMBERKIN", "MOSSFOLK"])
 
+    def test_new_chapter_is_not_joined_to_species(self):
+        chapter = "\n".join(
+            [
+                "CHAPTER NINE",
+                "THE EMBER ROAD",
+                "This is unrelated travel lore.",
+                "Caravans cross at dawn.",
+                "Old stones mark the way.",
+                "No Species fields appear here.",
+                "A bell rings at sunset.",
+                "The road continues north.",
+            ]
+        )
+        detected = SpeciesSectionDetector().detect(
+            [page(1, EMBERKIN_ONE), page(2, EMBERKIN_TWO), page(3, chapter)]
+        )
+        self.assertEqual(detected[0]["sourcePageEnd"], 2)
+        self.assertEqual(detected[0]["possibleContinuation"]["pageNumber"], 3)
+
     def test_native_two_column_and_worker_contract(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -263,6 +282,25 @@ class BackgroundPipelineTests(unittest.TestCase):
         self.assertEqual(len(detected), 2)
         self.assertEqual(detected[0]["sourcePageEnd"], 43)
 
+    def test_new_chapter_is_not_joined_to_background(self):
+        chapter = "\n".join(
+            [
+                "CHAPTER FIVE",
+                "RUINS OF THE NORTH",
+                "This is unrelated setting lore.",
+                "A tower overlooks the valley.",
+                "Travelers avoid the old gate.",
+                "The river bends west.",
+                "No Background fields appear here.",
+                "Night falls early.",
+            ]
+        )
+        detected = BackgroundSectionDetector().detect(
+            [page(42, RUIN_CARTOGRAPHER_ONE), page(43, RUIN_CARTOGRAPHER_TABLES), page(44, chapter)]
+        )
+        self.assertEqual(detected[0]["sourcePageEnd"], 43)
+        self.assertEqual(detected[0]["possibleContinuation"]["pageNumber"], 44)
+
     def test_native_worker_multipage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -271,6 +309,9 @@ class BackgroundPipelineTests(unittest.TestCase):
             result = run(document, "background-native", root / "output", "ENGLISH", 30, content_type="BACKGROUNDS")
             self.assertEqual(result["stats"]["detectedBackgrounds"], 2)
             self.assertEqual(result["stats"]["characteristicTables"], 4)
+            first_table = result["candidates"][0]["parsedData"]["characteristicTables"][0]
+            self.assertEqual(first_table["entries"][0]["roll"], 1)
+            self.assertIn("doorway", first_table["entries"][0]["text"].lower())
 
     @unittest.skipUnless(shutil.which("tesseract"), "Tesseract is not installed")
     def test_real_ocr_species_and_characteristic_table(self):

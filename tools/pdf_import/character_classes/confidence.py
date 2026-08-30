@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 
-def score_character_option(data: dict, issues: list[dict], detection_confidence: float, ocr_confidence: float | None) -> dict:
+def score_character_option(data: dict, _issues: list[dict], detection_confidence: float, ocr_confidence: float | None) -> dict:
     if data.get("candidateKind") == "SUBCLASS":
         subclass = data.get("subclass") or {}
         fields = {
@@ -20,9 +20,5 @@ def score_character_option(data: dict, issues: list[dict], detection_confidence:
         }
     overall = sum(fields.values()) / len(fields)
     overall = overall * 0.72 + detection_confidence * 0.18 + (ocr_confidence if ocr_confidence is not None else 1.0) * 0.10
-    if any(issue["severity"] == "INVALID" for issue in issues):
-        overall = min(overall, 0.69)
-    elif issues:
-        overall = min(overall, 0.89)
     overall = round(max(0.0, min(1.0, overall)), 4)
     return {"fields": fields, "overall": overall, "level": "HIGH" if overall >= 0.9 else "MEDIUM" if overall >= 0.72 else "LOW"}

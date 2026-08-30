@@ -10,6 +10,36 @@ LEADING_LEVEL_RE = re.compile(r"^\s*(1[0-9]|20|[1-9])(?:st|nd|rd|th|\.?o|\.?er)?
 PB_RE = re.compile(r"(?:\+\s*)?([2-9])\b")
 
 
+def _header_columns(row: list[dict]) -> list[tuple[str, float]]:
+    ordered = [item for item in row if item.get("text", "").strip()]
+    normalized = [plain(item["text"]).strip(" .:") for item in ordered]
+    consumed: set[int] = set()
+    result: list[tuple[str, float]] = []
+
+    def add_known(label: str, anchors: tuple[str, ...]) -> None:
+        for anchor in sorted(anchors, key=lambda value: len(value.split()), reverse=True):
+            words = anchor.split()
+            for start in range(len(normalized)):
+                if " ".join(normalized[start : start + len(words)]) == anchor:
+                    result.append((label, float(ordered[start].get("x", 0))))
+                    consumed.update(range(start, start + len(words)))
+                    return
+                if normalized[start] == anchor:
+                    result.append((label, float(ordered[start].get("x", 0))))
+                    consumed.add(start)
+                    return
+
+    add_known("Level", CLASS_TABLE_ANCHORS["level"])
+    add_known("Proficiency Bonus", CLASS_TABLE_ANCHORS["proficiencyBonus"])
+    add_known("Features", CLASS_TABLE_ANCHORS["features"])
+    result.extend(
+        (item["text"].strip(), float(item.get("x", 0)))
+        for index, item in enumerate(ordered)
+        if index not in consumed
+    )
+    return sorted(result, key=lambda item: item[1])
+
+
 def _value(line: str, anchors: tuple[str, ...]) -> str:
     normalized = plain(line)
     for anchor in sorted(anchors, key=len, reverse=True):
@@ -59,13 +89,18 @@ def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict
     rows = rows_by_geometry(fragments)
     progression: list[dict] = []
     headers: list[tuple[str, float]] | None = None
+    header_page: int | None = None
     for page, row in rows:
+        if headers is not None and header_page != page:
+            headers = None
+            header_page = None
         cells = [item["text"].strip() for item in row if item.get("text", "").strip()]
         normalized = " ".join(plain(cell) for cell in cells)
         has_level = any(anchor in normalized for anchor in CLASS_TABLE_ANCHORS["level"])
         has_pb = any(anchor in normalized for anchor in CLASS_TABLE_ANCHORS["proficiencyBonus"])
         if has_level and has_pb:
-            headers = [(cell, float(item.get("x", 0))) for cell, item in zip(cells, row)]
+            headers = _header_columns(row)
+            header_page = page
             continue
         if headers:
             level = next((_level(cell) for cell in cells if _level(cell)), None)
@@ -93,8 +128,7 @@ def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict
                 "tableConfidence": round(min(0.99, 0.68 + 0.06 * len(row)), 4),
             })
     if progression:
-        unique = {row["level"]: row for row in progression if 1 <= row["level"] <= 20}
-        return [unique[level] for level in sorted(unique)]
+        return progression
 
     # Coordinate extraction can collapse a complete row into one text line. Keep a
     # conservative fallback, still retaining page geometry on the candidate.

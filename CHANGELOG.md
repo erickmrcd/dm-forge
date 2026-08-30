@@ -9,6 +9,14 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 - Improved Spanish D&D 5e ability-score grid parsing with native PDF geometry and modifier validation.
 - Improved monster statblock name detection by associating headings with classification, Armor Class, Hit Points, and Speed.
 - Reduced false association with lore, chapter, and unrelated page headings.
+- Preserved word-level geometry for native/OCR class progression and Background tables, including rows whose PDF words share one extracted line.
+- Prevented class table headers from leaking across pages and turning feature level headings into false progression rows.
+- Kept unrelated sidebars and unanchored next-chapter prose out of Class, Species, and Background candidates; ambiguous adjacent pages now remain unjoined for Review.
+- Added parser-only normalization for Unicode minus/dashes, non-breaking spaces, soft hyphens, ligatures, spaced dice tokens, and conservative wrapped-word repair while retaining original source text.
+- Separated parser/extraction confidence from domain validation and surfaced per-field confidence factors across typed Review screens.
+- Prevented same-name root entities from being treated as Subclass/Variant duplicates and stopped ambiguous multi-match duplicates from selecting an arbitrary record.
+- Clamped persisted progress counters to non-negative, page-consistent values and converted unexpected result/persistence failures into diagnosable failed jobs.
+- Recognized suspicious Spanish `CD` outliers alongside English `DC` without silently correcting source values.
 
 ### Added
 
@@ -20,6 +28,7 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 - Windows Sandbox clean-machine validation procedure and expanded third-party runtime notices.
 - Dedicated Node streaming endpoint for large private PDFs, XHR upload progress/cancellation, temporary-file cleanup, inline SHA-256, structured upload errors, and 256 MiB HTTP integration coverage.
 - Bounded retry for transient Windows sharing violations while atomically replacing PDF-worker progress files.
+- Synthetic regression coverage for native table rows, sidebars, false chapter continuations, broken/Unicode tokens, confidence/validation separation, hierarchical duplicate collisions, structured failures, and inconsistent counters.
 
 ### Changed
 

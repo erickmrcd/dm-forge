@@ -364,8 +364,20 @@ class LayoutDetectionParsingTests(unittest.TestCase):
         self.assertEqual(parsed["strength"], 76)
         issues = validate_monster(parsed)
         self.assertTrue(any(issue["code"] == "ABILITY_OUT_OF_RANGE" for issue in issues))
-        confidence = score_candidate(parsed, issues, 1, None)
-        self.assertNotEqual(confidence["level"], "HIGH")
+        self.assertEqual(
+            score_candidate(parsed, issues, 1, None),
+            score_candidate(parsed, [], 1, None),
+        )
+
+    def test_spanish_dc_outlier_is_suspicious_without_autocorrection(self):
+        parsed = MonsterStatBlockParser().parse(
+            ASH_CAVERN_STALKER.replace(
+                "Melee Weapon Attack: +5 to hit",
+                "Ataque de arma cuerpo a cuerpo: +5 al ataque; CD 150",
+            )
+        )
+        issues = validate_monster(parsed)
+        self.assertTrue(any(issue["code"] == "UNUSUAL_DC" for issue in issues))
 
     def test_native_worker_writes_json_contract(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -19,7 +19,7 @@ WEIGHTS = {
 
 def score_candidate(
     monster: dict[str, Any],
-    issues: list[dict[str, str]],
+    _issues: list[dict[str, str]],
     detection_confidence: float,
     ocr_confidence: float | None,
 ) -> dict:
@@ -68,15 +68,6 @@ def score_candidate(
     overall = sum(field_scores[field] * weight for field, weight in WEIGHTS.items())
     if ocr_confidence is not None:
         overall *= 0.75 + max(0.0, min(1.0, ocr_confidence)) * 0.25
-    invalid_count = sum(item["severity"] == "INVALID" for item in issues)
-    warning_count = sum(item["severity"] == "WARNING" for item in issues)
-    overall -= min(0.5, invalid_count * 0.12 + warning_count * 0.035)
     overall = round(max(0.0, min(1.0, overall)), 4)
-    level = (
-        "HIGH"
-        if overall >= 0.90 and invalid_count == 0
-        else "MEDIUM"
-        if overall >= 0.70
-        else "LOW"
-    )
+    level = "HIGH" if overall >= 0.90 else "MEDIUM" if overall >= 0.70 else "LOW"
     return {"overall": overall, "level": level, "fields": field_scores}

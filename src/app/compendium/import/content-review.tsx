@@ -14,17 +14,9 @@ import {
   importHighConfidenceContentAction,
   rejectContentCandidateAction,
 } from "./actions";
+import { ReviewDiagnostics } from "./review-diagnostics";
 
 const pending = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
-
-function issues(value: unknown): Array<{ field: string; message: string }> {
-  return Array.isArray(value)
-    ? value.filter(
-        (item): item is { field: string; message: string } =>
-          typeof item === "object" && item !== null && "field" in item && "message" in item,
-      )
-    : [];
-}
 
 function TextField({
   label,
@@ -362,13 +354,11 @@ export async function ContentCandidateReview({
                 {base.sourceDocument.sourceBook?.title ?? "Private source"}
               </span>
             </div>
-            {[...issues(selected.validationErrors), ...issues(selected.warnings)].map(
-              (issue, index) => (
-                <p className="form-error" key={`${issue.field}-${index}`}>
-                  <strong>{issue.field}:</strong> {issue.message}
-                </p>
-              ),
-            )}
+            <ReviewDiagnostics
+              validationErrors={selected.validationErrors}
+              warnings={selected.warnings}
+              fieldConfidence={selected.fieldConfidence}
+            />
             <form action={approveContentCandidateAction.bind(null, selected.id)}>
               <input type="hidden" name="contentType" value={contentType} />
               <input type="hidden" name="jobId" value={jobId} />

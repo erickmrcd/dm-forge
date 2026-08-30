@@ -103,6 +103,8 @@ The Python boundary preserves page geometry and is versioned with `schemaVersion
 
 Extraction, image preprocessing, OCR selection/fallback, reading-order reconstruction, page segmentation, statblock detection, cross-page continuation, parsing, validation, confidence scoring, and persistence are separate modules. The parser never decides whether pages continue and never inserts a Monster. Candidate data and original extracted text must pass through review/import behavior first.
 
+Before parsing, a transient normalized view canonicalizes common PDF token artifacts (Unicode minus/dashes, non-breaking spaces, soft hyphens, compatibility ligatures, and spaced dice notation). Conservative line-wrap repair uses page, region, vertical adjacency, and column-edge geometry. The original page items, candidate fragments, and `rawText` remain unchanged for provenance and review.
+
 Preprocessing uses local Pillow/OpenCV and is conservative: OSD orientation, bounded deskew, contrast normalization, light denoise, conditional binarization, and optional upscale. Original and preprocessed OCR results compete on quality. The initial Tesseract PSM follows the detected layout and at most two alternative modes run after a low-quality result.
 
 Multipage candidates retain ordered source fragments with page number, bounding box, region role, and reading order. The continuation detector joins only high-confidence adjacent regions; uncertain continuity and ambiguous layouts route to review. Repeated headers and footers remain in the page model with low relevance rather than being destroyed.
@@ -124,6 +126,8 @@ Conditions, Equipment, and RuleArticle are independent global compendium records
 Private source documents do not own imported domain entities. Soft-deleting a document removes the private PDF while retaining Monsters, Spells, Magic Items, Classes, Subclasses, Feats, Species, Variants, Backgrounds, and provenance metadata. Source-document foreign keys are optional so imported records survive a missing document. Class/subclass features, Species/Variant traits, and Background features retain direct page ranges. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset; subclasses and Variants additionally include their parent. Matching never crosses the 2014/2024 boundary.
 
 Class approval is a single database transaction covering the class, progression rows, class features, embedded subclasses, subclass features, and all source rows. Species approval similarly covers the Species, traits, embedded Variants, Variant traits, and source rows. Background approval covers the Background, features, characteristic tables, optional unambiguous Origin Feat relation, and source. Standalone subclass and Variant approvals are separately atomic and do not update their parents. Restrictive content foreign keys prevent an accidental parent delete from cascading through a hierarchy; callers must explicitly inspect and remove dependants.
+
+Confidence describes extraction/parser evidence and is persisted as global plus per-field factors. Domain validation is evaluated separately: a confidently read but implausible value remains visible with a validation warning/error and routes to Review without rewriting the confidence evidence. Review screens render these two channels separately.
 
 ## Deliberate limits
 

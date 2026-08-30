@@ -14,6 +14,7 @@ DM Forge follows small, reviewable version families. Dates are intentionally not
 
 - **v0.3.0 Standalone Runtime.** Portable Windows x64 foundation with native launcher, production Next.js, private PostgreSQL, Node.js, PDF worker, Tesseract, lifecycle management, diagnostics, offline smoke tests, and bounded streaming upload hardening for large private manuals.
 - **v0.3.1 Monster parser fixes.** Source-only native-layout fixes driven by real runtime imports; no new installer, portable bundle, or binary release.
+- **v0.3.4 Import stability (manual review pending).** Cross-adapter audit and regression hardening for normalized parser text, geometric tables, conservative continuations, explainable confidence, duplicate handling, progress counters, and structured pipeline failures. This patch does not produce a packaged artifact.
 - Later v0.3.x patches remain focused on runtime stabilization and verified bug fixes rather than producing a binary release for every patch.
 
 macOS, Linux, ARM, auto-update, and a desktop-shell migration are not part of the v0.3.x scope.
