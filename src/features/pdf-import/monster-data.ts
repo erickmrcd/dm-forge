@@ -166,7 +166,12 @@ export function validateCandidate(data: CandidateMonsterData): CandidateIssue[] 
     const score = data[field];
     if (score === null) add("INVALID", field, "MISSING_ABILITY", `${field} was not detected.`);
     else if (score < 1 || score > 30)
-      add("INVALID", field, "ABILITY_OUT_OF_RANGE", `${field} must be between 1 and 30.`);
+      add(
+        "WARNING",
+        field,
+        "ABILITY_OUT_OF_RANGE",
+        `${field} is outside the expected 1-30 range and should be reviewed.`,
+      );
   }
   if (data.armorClass === null || data.armorClass <= 0)
     add("INVALID", "armorClass", "INVALID_AC", "Armor Class must be positive.");

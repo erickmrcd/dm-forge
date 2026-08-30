@@ -322,7 +322,7 @@ describe.sequential("private PDF candidate persistence and import", () => {
         const candidate = completed.candidates[0]!;
         const extracted = candidateMonsterSchema.parse(candidate.parsedData);
         expect(extracted).toMatchObject({
-          name: "ASH CAVERN STALKER",
+          name: "Ash Cavern Stalker",
           armorClass: 15,
           hitPoints: 52,
           challengeRating: "3",
@@ -337,7 +337,7 @@ describe.sequential("private PDF candidate persistence and import", () => {
         realOcrMonsterId = imported.monsterId!;
         expect(
           await prisma.monster.findUniqueOrThrow({ where: { id: realOcrMonsterId } }),
-        ).toMatchObject({ name: "ASH CAVERN STALKER", sourceType: "PRIVATE_PDF" });
+        ).toMatchObject({ name: "Ash Cavern Stalker", sourceType: "PRIVATE_PDF" });
       } finally {
         await rm(root, { recursive: true, force: true });
       }

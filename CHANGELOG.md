@@ -4,6 +4,12 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Improved Spanish D&D 5e ability-score grid parsing with native PDF geometry and modifier validation.
+- Improved monster statblock name detection by associating headings with classification, Armor Class, Hit Points, and Speed.
+- Reduced false association with lore, chapter, and unrelated page headings.
+
 ### Added
 
 - Windows x64 standalone distribution build with a self-contained .NET launcher.

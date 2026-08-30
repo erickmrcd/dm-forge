@@ -36,7 +36,7 @@ class TesseractIntegrationTests(unittest.TestCase):
             self.assertEqual(result["stats"]["ocrPages"], 1)
             self.assertEqual(len(result["candidates"]), 1)
             monster = result["candidates"][0]["parsedData"]
-            self.assertEqual(monster["name"], "ASH CAVERN STALKER")
+            self.assertEqual(monster["name"], "Ash Cavern Stalker")
             self.assertEqual(monster["armorClass"], 15)
             self.assertEqual(monster["hitPoints"], 52)
             self.assertEqual(monster["challengeRating"], "3")

@@ -30,6 +30,8 @@ The binary is not sent through a Server Action. The dedicated route consumes nei
 
 The stable process boundary is JSON. The runner invokes `tools/pdf_import/process.py` with a contained document path, job directory, OCR language, timeout, cooperative cancel file, and optional debug/reuse flags. Normal logs identify document, job, page, and stage but never print full extracted content.
 
+Monster statblocks are parsed region-first. Six-column English (`STR DEX CON INT WIS CHA`) and Spanish (`FUE DES CON INT SAB CAR`) ability grids use word bounding boxes as their primary source, so score/modifier cells do not depend on generic PDF reading order. A deterministic text fallback remains available when coordinates are incomplete. Monster names are selected from headings spatially associated with the classification and core AC/HP/Speed anchors rather than from the largest heading on the page.
+
 ## Required local environment
 
 The complete importer requires:

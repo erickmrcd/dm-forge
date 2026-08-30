@@ -4,6 +4,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from tools.pdf_import.monsters.anchors import is_identity_line
+
 
 SECTION_START = re.compile(
     r"^(?:actions|bonus actions|reactions|legendary actions|lair actions|regional effects|"
@@ -15,13 +17,6 @@ ACTION_TEXT = re.compile(
     r"(?:^[^.!?]{2,80}\.\s+|\b(?:melee|ranged) (?:weapon|spell) attack\b|\bhit:\s*|\bDC\s*\d+\b)",
     re.IGNORECASE,
 )
-IDENTITY = re.compile(
-    r"^(?:tiny|small|medium|large|huge|gargantuan|diminut[oa]|pequen[oa]|median[oa]|"
-    r"grande|enorme|gigantesc[oa])\b",
-    re.IGNORECASE,
-)
-
-
 def _plain(value: str) -> str:
     return "".join(
         character
@@ -47,7 +42,7 @@ class MonsterBlockContinuationDetector:
     def _new_statblock(lines: list[dict]) -> bool:
         text = "\n".join(line.get("text", "") for line in lines)
         plain = _plain(text)
-        identity = any(IDENTITY.search(_plain(line.get("text", "")).strip()) for line in lines[:5])
+        identity = any(is_identity_line(line.get("text", "")) for line in lines[:5])
         anchors = sum(
             marker in plain
             for marker in ("armor class", "hit points", "speed", "challenge")

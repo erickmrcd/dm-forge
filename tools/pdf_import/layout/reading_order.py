@@ -3,7 +3,72 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from tools.pdf_import.anchors import plain
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
+
+
+STRUCTURAL_MARGIN_ANCHORS = (
+    "armor class",
+    "clase de armadura",
+    "hit points",
+    "puntos de golpe",
+    "speed",
+    "velocidad",
+    "challenge",
+    "desafio",
+    "saving throws",
+    "tiradas de salvacion",
+    "skills",
+    "habilidades",
+    "senses",
+    "sentidos",
+    "languages",
+    "idiomas",
+)
+SIZE_WORDS = (
+    "tiny",
+    "small",
+    "medium",
+    "large",
+    "huge",
+    "gargantuan",
+    "diminuto",
+    "diminuta",
+    "pequeno",
+    "pequena",
+    "mediano",
+    "mediana",
+    "grande",
+    "enorme",
+    "gigantesco",
+    "gigantesca",
+)
+
+
+def _is_structural_content(value: str) -> bool:
+    normalized = plain(value).strip()
+    if any(
+        len(normalized) >= len(anchor)
+        and all(left == right or left == "\ufffd" for left, right in zip(normalized, anchor))
+        for anchor in STRUCTURAL_MARGIN_ANCHORS
+    ):
+        return True
+    if "," in normalized:
+        words = [word.strip(".,;:()") for word in normalized.split()]
+        if any(
+            len(word) == len(size)
+            and all(left == right or left == "\ufffd" for left, right in zip(word, size))
+            for word in words
+            for size in SIZE_WORDS
+        ):
+            return True
+    return bool(
+        re.search(
+            r"\b(?:str|fue)\b.*\b(?:dex|des)\b.*\bcon\b.*\bint\b.*"
+            r"\b(?:wis|sab)\b.*\b(?:cha|car)\b",
+            normalized,
+        )
+    )
 
 
 def _line_from_items(items: list[DocumentTextItem]) -> dict:
@@ -25,6 +90,9 @@ def _line_from_items(items: list[DocumentTextItem]) -> dict:
         )
         if any(item.confidence is not None for item in ordered)
         else None,
+        # Keep word-level geometry. Region consumers that parse tables must not
+        # have to reconstruct cells from the flattened line text.
+        "items": [item.to_dict() for item in ordered],
     }
 
 
@@ -51,13 +119,10 @@ def group_items_into_lines(items: list[DocumentTextItem]) -> list[dict]:
         if matching is None:
             lines.append(_line_from_items([item]))
         else:
-            # Loose coordinates are uncommon; retain a stable spatial merge without
-            # discarding the original line's bounding box.
-            x0 = min(matching["x"], item.x)
-            x1 = max(matching["x"] + matching["width"], item.x + item.width)
-            matching["text"] = f'{matching["text"]} {item.text}'.strip()
-            matching["x"] = round(x0, 3)
-            matching["width"] = round(x1 - x0, 3)
+            # Loose coordinates are uncommon. Rebuild the line from its items so
+            # both text order and the original cell geometry remain stable.
+            merged_items = [DocumentTextItem(**value) for value in matching.get("items", [])]
+            matching.update(_line_from_items([*merged_items, item]))
     return sorted(lines, key=lambda line: (line["y"], line["x"]))
 
 
@@ -177,10 +242,14 @@ def normalize_document_layout(pages: list[DocumentPageLayout]) -> list[DocumentP
             key = re.sub(r"\d+", "#", line["text"].strip().lower())
             if line["y"] <= page.height * 0.09:
                 line["role"] = "HEADER"
-                line["relevance"] = "LOW" if key in repeated else "NORMAL"
+                line["relevance"] = (
+                    "LOW" if key in repeated and not _is_structural_content(line["text"]) else "NORMAL"
+                )
             elif line["y"] + line["height"] >= page.height * 0.91:
                 line["role"] = "FOOTER"
-                line["relevance"] = "LOW" if key in repeated else "NORMAL"
+                line["relevance"] = (
+                    "LOW" if key in repeated and not _is_structural_content(line["text"]) else "NORMAL"
+                )
             else:
                 line["role"] = "BODY"
                 line["relevance"] = "NORMAL"

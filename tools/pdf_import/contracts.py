@@ -34,13 +34,26 @@ class DocumentPageLayout:
     extraction_metadata: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
+        serialized_regions = [
+            {
+                **region,
+                "lines": [
+                    {key: item for key, item in line.items() if key != "items"}
+                    for line in region.get("lines", [])
+                ],
+            }
+            for region in self.regions
+        ]
         value = {
             "pageNumber": self.page_number,
             "width": round(self.width, 3),
             "height": round(self.height, 3),
             "extractionMethod": self.extraction_method,
             "items": [item.to_dict() for item in self.items],
-            "regions": self.regions,
+            # The canonical page item list already contains word geometry. Avoid
+            # duplicating it inside every serialized region; candidate fragments
+            # retain the subset needed by region-first parsers.
+            "regions": serialized_regions,
             "extractionMetadata": self.extraction_metadata,
         }
         if self.error:

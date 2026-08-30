@@ -3,8 +3,13 @@ from __future__ import annotations
 from tools.pdf_import.contracts import DocumentPageLayout
 
 
-def fragments(page_number: int, lines: list[dict], region: dict) -> list[dict]:
-    return [
+def fragments(
+    page_number: int,
+    lines: list[dict],
+    region: dict,
+    include_items: bool = False,
+) -> list[dict]:
+    values = [
         {
             "pageNumber": page_number,
             "text": line["text"].strip(),
@@ -19,6 +24,11 @@ def fragments(page_number: int, lines: list[dict], region: dict) -> list[dict]:
         for index, line in enumerate(lines)
         if line.get("text", "").strip()
     ]
+    if include_items:
+        source_lines = [line for line in lines if line.get("text", "").strip()]
+        for fragment, line in zip(values, source_lines):
+            fragment["items"] = line.get("items", [])
+    return values
 
 
 def candidate_from_lines(page: DocumentPageLayout, lines: list[dict], region: dict, signals: dict[str, bool]) -> dict:

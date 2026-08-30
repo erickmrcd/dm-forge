@@ -322,6 +322,8 @@ const sourceFragmentSchema = z.object({
   readingOrder: z.number().int().nonnegative(),
   regionRole: z.string(),
   relevance: z.string(),
+  items: z.array(textItemSchema).optional(),
+  parserDiagnostics: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const workerCandidateSchema = z.object({
