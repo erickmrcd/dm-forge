@@ -1,140 +1,119 @@
-# Windows x64 standalone distribution
+# Distribución manual para Windows x64
 
-DM Forge v0.3.0 packages the existing local web application as an offline-capable Windows x64 folder. It is not an installer and does not register services, write to `Program Files`, change `PATH`, add antivirus exclusions, or require administrator rights.
+DM Forge 0.3.0 conserva la aplicación web local y la empaqueta como una carpeta portable, capaz de funcionar sin Internet. No es un instalador: no registra servicios, no escribe en `Program Files`, no cambia `PATH`, no crea exclusiones antivirus y no necesita privilegios de administrador en el equipo final.
 
-## Runtime architecture
+Estado actual: el código y los scripts existen, pero 0.3.0 sigue sin publicarse, este checkout no contiene `dist/` y durante esta revisión no se generó ningún ejecutable o instalador.
 
-The native launcher is a self-contained .NET 8 console executable. .NET was selected because it provides a small single-file Windows process owner with native mutex, process, socket, HTTP, cryptography, and browser-launch APIs without introducing Electron or requiring a target-machine runtime.
+## Arquitectura del artefacto
 
 ```text
-DMForge.exe
-  -> runtime/postgres (private cluster, loopback only)
-  -> runtime/node/node.exe app/server.js (Next production standalone)
-  -> runtime/pdf-worker/dmforge-pdf-worker.exe (spawned per import job)
-       -> runtime/tesseract/tesseract.exe + private tessdata
-  -> default browser after /api/health reports ready
+DMForge.exe                         lanzador .NET 8 autocontenido
+  -> runtime/postgres              clúster privado, sólo loopback
+  -> runtime/node/node.exe         app/server.js de Next.js
+  -> runtime/pdf-worker/*.exe      proceso por trabajo PDF
+       -> runtime/tesseract        OCR y datos privados
+  -> navegador predeterminado      sólo tras /api/health sano
 ```
 
-The launcher owns PostgreSQL and Node. The PDF worker is intentionally not a daemon: the existing database-backed queue invokes a packaged worker process for each job and retains the same JSON/artifact contract used in development.
+El equipo final no necesita Docker, Node.js, pnpm, Python, PostgreSQL, Tesseract, Git, .NET, permisos de administrador ni red. El servidor y PostgreSQL enlazan `127.0.0.1`; no hay acceso remoto soportado.
 
-## Build
+## Herramientas de construcción
 
-Run from a Windows x64 development checkout:
+El build es reproducible sólo con las versiones fijadas por el repositorio:
+
+| Herramienta/componente | Versión            | Fuente de verdad                          |
+| ---------------------- | ------------------ | ----------------------------------------- |
+| Windows                | x64                | scripts y proyectos de launcher           |
+| PowerShell             | 5.1 o posterior    | scripts `.ps1`                            |
+| Node.js                | 24.20.0            | `packaging/runtime-versions.json`         |
+| pnpm                   | 10.34.5            | `package.json`                            |
+| Python                 | 3.11.9             | `packaging/runtime-versions.json`         |
+| .NET SDK               | 8.0.302 exacto     | `global.json`                             |
+| runtime .NET incluido  | 8.0.6              | `packaging/runtime-versions.json`         |
+| Tesseract UB Mannheim  | 5.4.0.20240606 x64 | `packaging/runtime-versions.json`         |
+| PostgreSQL incluido    | 17.11-1 x64        | descargado y verificado por el script     |
+| PyInstaller            | 6.22.2             | `tools/pdf_import/requirements-build.txt` |
+
+También deben estar disponibles `curl.exe` y `tar.exe`, incluidos en Windows moderno, y acceso a Internet cuando `.runtime-cache/` no contenga ya los archivos verificados. El script descarga Node, PostgreSQL, datos `eng`/`spa`/`osd`, engine Prisma y licencias, y comprueba los SHA-256 versionados. No descarga ni instala nada en el equipo final.
+
+Tesseract es una entrada explícita: instala o extrae la versión fijada y deja `tesseract.exe` en `PATH`, o indica su carpeta antes del build:
+
+```powershell
+$env:DMFORGE_TESSERACT_SOURCE = 'C:\Program Files\Tesseract-OCR'
+```
+
+El script no ejecuta silenciosamente el instalador de Tesseract. Una versión diferente de Python, .NET, Tesseract, archivo descargado o engine Prisma detiene el build.
+
+## Comprobar el equipo de build
+
+Terminal: PowerShell. Directorio: raíz del checkout.
+
+```powershell
+node --version
+pnpm --version
+python --version
+dotnet --version
+tesseract --version
+tesseract --list-langs
+curl.exe --version
+tar.exe --version
+```
+
+El resultado debe coincidir con la tabla y `tesseract --list-langs` debe incluir `eng`, `spa` y `osd`. Si PowerShell bloquea `pnpm.ps1`, usa `pnpm.cmd`; los scripts internos se lanzan con `ExecutionPolicy Bypass` mediante el comando de `package.json`.
+
+Antes de compilar, revisa además los dos bloqueos de publicación confirmados:
+
+- decidir y documentar si la distribución de PyMuPDF cumple AGPL-3.0 o usa una licencia comercial de Artifex;
+- completar la prueba externa en Windows x64 limpio y sin red.
+
+## Construir
+
+Terminal: PowerShell. Directorio: raíz del checkout.
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm dist:windows
 ```
 
-Pinned build inputs are recorded in `package.json`, `pnpm-lock.yaml`, `global.json`, `tools/pdf_import/requirements-build.txt`, `packaging/prisma-cli/pnpm-lock.yaml`, and `packaging/runtime-versions.json`. The current build requires:
+El primer comando materializa exactamente `pnpm-lock.yaml`. El segundo **elimina y recrea** `dist/dm-forge-win-x64/`, por lo que cualquier artefacto anterior en esa ruta se pierde. También usa `.next/`, `.runtime-cache/` y `packaging/prisma-cli/node_modules/` como salidas ignoradas por Git.
 
-- Node.js 24.20.0 and pnpm 10.34.5;
-- Python 3.11.9;
-- .NET SDK 8.0.302 (the launcher contains .NET runtime 8.0.6);
-- the pinned UB Mannheim Tesseract 5.4.0.20240606 build, either discoverable as `tesseract.exe` or provided with `DMFORGE_TESSERACT_SOURCE`;
-- network access when a verified runtime archive or license is not already in `.runtime-cache`.
+El script ejecuta, en orden:
 
-Node.js, PostgreSQL, Prisma's Windows schema engine, and language-data downloads are acquired only while building and are checked against committed SHA-256 values. Tesseract executable acquisition is deliberately a documented build input because running its installer silently would mutate the build machine; no installer or download runs on an end-user machine. A mismatched Python, .NET, Tesseract, engine, or archive version fails the build.
+1. build standalone de Next.js y materialización de dependencias trazadas de pnpm;
+2. bundle del bootstrap SRD idempotente;
+3. instalación aislada del Prisma CLI de producción y verificación del engine;
+4. descarga/verificación y staging de Node.js y PostgreSQL;
+5. creación del worker Python único mediante PyInstaller;
+6. copia de Tesseract y datos `eng`, `spa`, `osd` verificados;
+7. publicación autocontenida del launcher con la versión de `package.json`;
+8. copia de licencias y avisos;
+9. eliminación de `.env*`, source maps, datos privados y enlaces no portables;
+10. creación de `SIZE_REPORT.txt` y ejecución automática de `dist:check`.
 
-`pnpm dist:windows` performs these steps from scratch:
-
-1. removes the previous artifact;
-2. builds Next.js with `output: "standalone"` and materializes pnpm's traced junction dependencies;
-3. bundles the idempotent SRD import entry point;
-4. installs a production-only pinned Prisma migration CLI;
-5. stages verified Node.js and PostgreSQL runtimes;
-6. builds the Python worker as one PyInstaller executable without runtime `pip install`;
-7. stages Tesseract and verified `eng`, `spa`, and `osd` data;
-8. publishes the self-contained launcher using the version from `package.json`;
-9. copies official license files and notices;
-10. removes environment files and source maps, emits a size report, and runs the distribution check.
-
-The output is:
+El éxito termina con `DM Forge standalone distribution created at ...` y produce:
 
 ```text
 dist/dm-forge-win-x64/
 |-- DMForge.exe
 |-- VERSION
 |-- SIZE_REPORT.txt
-|-- app/                  Next.js standalone + SRD bootstrap
-|-- prisma/               schema, production config, migrations
-|-- prisma-cli/           production migration CLI only
+|-- runtime-versions.json
+|-- app/                  Next.js standalone + bootstrap SRD
+|-- prisma/               schema, configuración y migraciones
+|-- prisma-cli/           CLI de migración de producción
 |-- runtime/
 |   |-- node/node.exe
 |   |-- postgres/{bin,lib,share}/
 |   |-- pdf-worker/dmforge-pdf-worker.exe
 |   `-- tesseract/{tesseract.exe,tessdata/}
-`-- licenses/             runtime and dependency license texts
+`-- licenses/             avisos y licencias de runtimes/dependencias
 ```
 
-The final folder contains no `.env`, Git metadata, private storage, PDFs, development database, credentials, test fixtures, or source maps.
+No debe contener `.env`, `.git`, PDF, `storage/private`, base de desarrollo, credenciales, fixtures, source maps o paquetes de desarrollo.
 
-## Program and user paths
+## Validar el artefacto
 
-Program files are resolved relative to `DMForge.exe`. Mutable data defaults to `%LOCALAPPDATA%\DMForge`:
-
-```text
-%LOCALAPPDATA%\DMForge\
-|-- data/postgres/              private PostgreSQL cluster
-|-- storage/private/
-|   |-- documents/              managed user PDFs
-|   |   `-- tmp/                in-progress `.part` uploads only
-|   |-- imports/                job JSON and extraction artifacts
-|   `-- pages/                  private page artifacts
-|-- logs/
-|   |-- launcher.log
-|   |-- server.log
-|   |-- postgres.log
-|   `-- pdf-worker.log
-|-- backups/                    reserved for v0.3.3
-|-- runtime/                    PID and temporary runtime state
-`-- config/dmforge.json         ports, random DB password, initialized marker
-```
-
-Logs rotate to one `.1` file after reaching 5 MiB. Launcher logs redact PostgreSQL URLs and never intentionally record passwords or extracted document text. Private files never live in the program folder, so replacing build A with build B preserves the database and documents. `DMFORGE_PORTABLE=1` is an opt-in foundation that moves data to `user-data` next to the executable; Local AppData remains the default.
-
-Development mode remains explicit and unchanged: it uses repository storage, the Python source worker, system Tesseract, and the configured development PostgreSQL. Packaged mode is selected only with `DMFORGE_PACKAGED=1`, which the launcher sets itself.
-
-Large uploads use the same Node Route Handler in development and in the standalone server. The request body streams directly to the private AppData tree selected by `AppPaths`; it never uses `process.cwd()` as packaged document storage. `MAX_PDF_UPLOAD_MB` is configurable in the launcher environment and defaults to 500 MB. Uploads are bounded by their actual received byte count, and partial files are deleted on validation failure, storage failure, oversize, or client abort. No middleware or proxy buffers this endpoint.
-
-## First and later starts
-
-On first start the launcher:
-
-1. creates the user directories and random 192-bit database password;
-2. selects available loopback database and application ports and saves them;
-3. runs bundled `initdb` only when `PG_VERSION` is absent;
-4. writes managed PostgreSQL settings for `127.0.0.1`, SCRAM authentication, and the saved port;
-5. starts the private cluster and creates the `dmforge` database if it is missing;
-6. runs bundled Prisma `migrate deploy`;
-7. runs the idempotent redistributable SRD bootstrap (never the fictional development seed);
-8. starts bundled Node.js and the Next.js production server on `127.0.0.1`;
-9. waits up to 90 seconds for `/api/health`;
-10. opens the default browser only after health succeeds.
-
-On later starts it reuses the cluster, password, and ports when available, checks that the database exists, applies only pending migrations, re-runs the idempotent SRD upserts, and starts the server. A first run interrupted after `initdb` can therefore resume without reinitializing the cluster.
-
-The database is never installed as a Windows service and never binds to `0.0.0.0`. `DATABASE_URL` exists only in child-process memory and is constructed from private configuration; no packaged `.env` is written. A port is changed only when its saved value is invalid or occupied by another process.
-
-## Instance ownership and shutdown
-
-A per-user named mutex allows one launcher instance. A second launch reads the saved port, waits for the existing `/api/health` to become ready, and then opens that healthy instance. It does not start another database or server.
-
-Closing the browser does not stop DM Forge. The launcher console remains the runtime owner: press `O` to reopen the application or `Q`/Ctrl+C to stop it. Shutdown calls a random-token-protected loopback route, disconnects Prisma, waits for Node, then uses bundled `pg_ctl stop -m fast`. Process-tree termination is a last resort only after the Node timeout. The launcher monitors both Node and the private PostgreSQL cluster and reports an unexpected exit rather than pretending the application is healthy.
-
-PostgreSQL's normal WAL recovery handles an abrupt machine or launcher termination on the next start. This is not a guarantee against physical database corruption and does not replace the backup/upgrade work planned for v0.3.3.
-
-## Health and diagnostics
-
-`GET /api/health` returns no secrets and checks:
-
-- application route execution;
-- a live database query;
-- readable/writable private storage;
-- packaged PDF-worker executable presence;
-- packaged Tesseract executable and `eng`, `spa`, and `osd` data.
-
-Available validation commands are:
+Terminal: PowerShell. Directorio: raíz del checkout. No cambies `ArtifactPath` salvo que hayas movido la carpeta completa.
 
 ```powershell
 pnpm dist:check
@@ -142,40 +121,100 @@ pnpm runtime:check
 pnpm dist:smoke
 ```
 
-`dist:check` validates structure, forbidden content, development-package absence, the pinned Prisma schema engine, Node, PostgreSQL, worker, Tesseract, languages, and licenses. `dist:smoke` blocks Prisma's engine mirror, uses an isolated data root, performs first and second launcher starts, requests home and health, checks port and cluster reuse, confirms the engine was not downloaded or mutated, preserves a private-storage marker, records approximate startup/RAM figures, and processes fictional native and scanned PDFs with the packaged worker and bundled OCR.
+- `dist:check` comprueba estructura, contenido prohibido, enlaces, dependencias, engine Prisma, runtimes, idiomas y licencias. También ejecuta diagnóstico del launcher con datos aislados en `.runtime-cache/dist-check-data`.
+- `runtime:check` vuelve a comprobar ejecutables y datos empaquetados sin arrancar la aplicación completa.
+- `dist:smoke` bloquea la descarga del engine, recrea raíces de prueba bajo `.runtime-cache`, hace primer y segundo arranque, verifica puertos/clúster/persistencia, y procesa PDF sintéticos nativo y escaneado. Usa el Python del equipo para generar los fixtures y escribe `SMOKE_REPORT.txt` dentro del artefacto.
 
-Before release, the packaged-runtime smoke also includes a raw large-PDF upload against its saved `127.0.0.1:<dynamic-port>`, followed by `/api/health` and job inspection. The fixture must be generated locally and remain outside the distribution. A private real-world manual may be used for local sign-off, but its bytes, extracted text, and snapshots must never enter the repository or diagnostic report.
+Los tres deben terminar con código cero y mensajes `passed`. El build ya llama a `dist:check`, pero repetirlo antes de comprimir deja explícita la validación del artefacto final.
 
-## Offline clean-machine test
+La prueba de subida HTTP de 256 MiB pertenece a `pnpm test`; el smoke empaquetado no la ejecuta actualmente. Antes de publicar se mantiene como comprobación manual una subida grande contra el puerto dinámico, seguida de `/api/health` e inspección del trabajo. El fixture debe ser sintético y permanecer fuera del ZIP.
 
-The final external release gate is a Windows Sandbox or equivalent clean Windows x64 VM test. A reproducible Sandbox procedure is:
+## Comprobación manual de arranque
 
-1. Build and run all checks on the development machine.
-2. Create a `.wsb` file with networking disabled and a read-only mapping to the artifact:
+En PowerShell, desde la raíz:
 
-   ```xml
-   <Configuration>
-     <Networking>Disable</Networking>
-     <MappedFolders>
-       <MappedFolder>
-         <HostFolder>C:\path\to\dist\dm-forge-win-x64</HostFolder>
-         <SandboxFolder>C:\DMForgeSource</SandboxFolder>
-         <ReadOnly>true</ReadOnly>
-       </MappedFolder>
-     </MappedFolders>
-   </Configuration>
+```powershell
+Set-Location .\dist\dm-forge-win-x64
+.\DMForge.exe
+```
+
+Resultado esperado en el primer arranque:
+
+1. la consola muestra comprobación de runtime, inicialización de PostgreSQL, migraciones y SRD;
+2. `/api/health` queda sano antes de 90 segundos;
+3. se abre el navegador en `http://127.0.0.1:<puerto>`;
+4. se puede crear una campaña y consultar el SRD;
+5. `Q` detiene primero Next.js y después PostgreSQL.
+
+Ejecuta de nuevo `DMForge.exe` y confirma que la campaña sigue allí. La información mutable debe aparecer en `%LOCALAPPDATA%\DMForge`, nunca dentro del artefacto. Revisa `logs/launcher.log`, `server.log`, `postgres.log` y `pdf-worker.log` ante cualquier fallo.
+
+Este arranque en el equipo de build no demuestra que falten dependencias preinstaladas. El gate final usa Windows Sandbox o una VM Windows x64 limpia:
+
+1. Copia el artefacto completo a la VM con red desactivada.
+2. Ejecuta como usuario normal, sin instalar runtimes.
+3. Confirma primer arranque, creación de campaña, SRD y un PDF ficticio nativo y otro escaneado.
+4. Cierra con `Q`, vuelve a arrancar y confirma datos, puertos y documentos.
+5. Sustituye sólo la carpeta de programa por otro build compatible y confirma que `%LOCALAPPDATA%\DMForge` sobrevive.
+6. Confirma en el Administrador de tareas que no quedan procesos Node/PostgreSQL después de la parada.
+
+Registra sistema, hash del ZIP, versión, resultados y cualquier aviso de SmartScreen. No declares publicada la versión hasta completar este gate.
+
+## Datos del usuario final
+
+Los archivos de programa se resuelven respecto a `DMForge.exe`; lo mutable se guarda por defecto en:
+
+```text
+%LOCALAPPDATA%\DMForge\
+|-- data/postgres/
+|-- storage/private/{documents,imports,pages}/
+|-- logs/{launcher,server,postgres,pdf-worker}.log
+|-- config/dmforge.json
+|-- runtime/
+`-- backups/                    creada, sin backup/restauración implementados
+```
+
+Los logs rotan a `.1` después de 5 MiB. El launcher no pretende registrar contraseñas o texto extraído y redacta URLs PostgreSQL. Sustituir el programa conserva esta carpeta. `DMFORGE_PORTABLE=1` mueve datos a `user-data` junto al EXE, pero no aporta migración ni backup y debe aplicarse de forma coherente en cada arranque.
+
+El primer arranque crea una contraseña aleatoria de 192 bits, el clúster, base, configuración de loopback, migraciones y SRD. Los siguientes reutilizan estado y sólo cambian un puerto guardado si es inválido u ocupado. La base no se instala como servicio y `DATABASE_URL` existe sólo en memoria de procesos hijo.
+
+Una única instancia por usuario se controla mediante mutex. `O` reabre el navegador; `Q`/`Ctrl+C` usa la ruta local protegida de apagado y `pg_ctl stop -m fast`. PostgreSQL WAL recupera cierres abruptos, pero no existe todavía un backup/restore soportado.
+
+## Preparar los artefactos de una release
+
+No ejecutes estos pasos hasta resolver licencia y clean-machine gate. Terminal: PowerShell. Directorio: raíz del checkout.
+
+1. Confirma que `VERSION`, la UI y el launcher deben usar la misma versión. La fuente única es `version` en `package.json`; `src/lib/version.ts` la importa y `scripts/dist-windows.ps1` la escribe en `VERSION` y la pasa al launcher. Cuando decidas publicar otra versión, cambia `package.json` en una tarea de release separada, regenera lo que corresponda sin saltarte el lockfile y mueve `[Unreleased]` en `CHANGELOG.md`. Esta tarea documental conserva 0.3.0.
+
+2. Construye y ejecuta todos los gates anteriores. Conserva `SIZE_REPORT.txt` y `SMOKE_REPORT.txt` dentro de la carpeta.
+
+3. Comprime la carpeta completa y genera un checksum:
+
+   ```powershell
+   $version = (Get-Content -Raw .\package.json | ConvertFrom-Json).version
+   $zip = ".\dist\dm-forge-win-x64-v$version.zip"
+   Compress-Archive -LiteralPath .\dist\dm-forge-win-x64 -DestinationPath $zip -Force
+   $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+   "$hash  $(Split-Path -Leaf $zip)" | Set-Content -Encoding ascii "$zip.sha256.txt"
+   Get-FileHash -Algorithm SHA256 -LiteralPath $zip
    ```
 
-3. In Sandbox, copy `C:\DMForgeSource` to `C:\DMForge`, disconnect any remaining network path, and run `C:\DMForge\DMForge.exe` as the normal Sandbox user.
-4. Confirm the browser opens only after ready; create a campaign; inspect the SRD Compendium; import one fictional/native and one scanned PDF; close with `Q`.
-5. Run it again and confirm the campaign, imported content, ports, and documents remain.
-6. Replace only `C:\DMForge` with another build and confirm `%LOCALAPPDATA%\DMForge` still loads.
-7. Confirm Task Manager shows no DM Forge Node/PostgreSQL processes after clean shutdown.
+   Espera el ZIP `dist/dm-forge-win-x64-v<versión>.zip`, su `*.sha256.txt` y el mismo hash mostrado en consola. Distribuye el ZIP, no un `DMForge.exe` aislado.
 
-This repository can build and exercise the packaged components on the development host, but it cannot itself prove the absence of preinstalled dependencies on another OS image. Record the external Sandbox result before declaring v0.3.0 released.
+4. En GitHub, crea un tag anotado `v<versión>` sobre el commit aprobado para release y una release cuyo target sea ese mismo commit. Adjunta el ZIP y el checksum. Las notas deben resumir `CHANGELOG.md`, requisitos Windows x64, arranque con `DMForge.exe`, parada con `Q`, ubicación de datos, ausencia de firma/instalador/backup y resultados del clean-machine gate. Marca prerelease si todavía queda un gate.
 
-## Licensing and current limitations
+5. Descarga los adjuntos desde GitHub en una ubicación limpia, recalcula SHA-256 y repite al menos el arranque manual. Así se verifica exactamente lo publicado y no sólo la carpeta local.
 
-The distribution copies official license texts under `licenses/`; the component inventory is in `THIRD_PARTY_NOTICES.md`. PyMuPDF is offered under AGPL-3.0 or an Artifex commercial license. Distribution must not proceed until the project owner confirms that DM Forge's intended distribution terms comply with one of those options.
+No hay workflow `.github/` que automatice build, firma o release; todo este procedimiento es manual. Esta guía no autoriza publicar desde una rama de trabajo ni sustituye la revisión de cambios, tags y release que haga la persona responsable.
 
-`DMForge.exe` and the PyInstaller worker are currently unsigned, so Windows Defender or SmartScreen may require a normal user confirmation or may produce a false positive. DM Forge never attempts to bypass or modify antivirus protection. v0.3.0 has a console launcher rather than a polished tray UI and intentionally has no installer, updater, telemetry, or backup/restore UI.
+## Limitaciones y bloqueos confirmados
+
+- PyMuPDF se ofrece bajo AGPL-3.0 o licencia comercial de Artifex; hay que confirmar la vía compatible antes de distribuir.
+- Falta registrar una prueba externa satisfactoria en Windows x64 limpio y sin red.
+- `DMForge.exe` y el worker PyInstaller no están firmados; SmartScreen/Defender puede pedir confirmación o dar falsos positivos. No se deben eludir protecciones.
+- No hay MSI, `Setup.exe`, actualización automática, firma, backup/restauración ni migración asistida de datos.
+- No hay artefacto comprometido en Git ni release 0.3.0 publicada según el estado local revisado.
+- Windows mínimo, tamaño final y métricas de arranque dependen del artefacto y deben quedar registrados en los reportes/gate, no adivinarse.
+
+## Estado de verificación de esta guía
+
+Revisado en código: `scripts/dist-windows.ps1`, `dist-check.ps1`, `runtime-check.ps1`, `dist-smoke.ps1`, launcher, manifiestos fijados, `package.json`, `.gitignore`, `CHANGELOG.md` y configuración Next/Prisma. Ejecutado: consultas de versiones y configuración Compose. No ejecutado: instalación, build, checks de distribución, compresión, launcher, PDF empaquetado, prueba grande, Sandbox, firma, tag o release. El entorno de revisión no tenía Tesseract ni .NET SDK 8.0.302 exacto y no permitía inicializar Corepack.
