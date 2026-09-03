@@ -273,7 +273,7 @@ def run(
             parsed.pop("_parserIssues", None)
             if parser_diagnostics and detected_candidate.get("sourceFragments"):
                 detected_candidate["sourceFragments"][0]["parserDiagnostics"] = parser_diagnostics
-            errors = [item for item in issues if item["severity"] == "INVALID"]
+            errors = [item for item in issues if item["severity"] == "ERROR"]
             warnings = [item for item in issues if item["severity"] == "WARNING"]
             if detected_candidate.get("layoutAmbiguous"):
                 warnings.append(
@@ -328,7 +328,7 @@ def run(
                     "status": "FAILED",
                     "validationErrors": [
                         {
-                            "severity": "INVALID",
+                            "severity": "ERROR",
                             "field": "candidate",
                             "code": "PARSER_FAILURE",
                             "message": "The deterministic parser could not process this detected block.",

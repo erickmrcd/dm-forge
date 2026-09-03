@@ -419,6 +419,30 @@ describe.sequential("Species and Background persistence", () => {
     const beforeBackground = await prisma.background.findUniqueOrThrow({
       where: { id: backgroundId },
     });
+    const duplicateSpeciesData: CandidateSpeciesData = {
+      ...emberkin,
+      traits:
+        emberkin.candidateKind === "SPECIES"
+          ? emberkin.traits.map((trait) => ({ ...trait, pageStart: 8, pageEnd: 8 }))
+          : [],
+      variants:
+        emberkin.candidateKind === "SPECIES"
+          ? emberkin.variants.map((variant) => ({
+              ...variant,
+              pageStart: 9,
+              pageEnd: 9,
+              traits: variant.traits.map((trait) => ({ ...trait, pageStart: 9, pageEnd: 9 })),
+            }))
+          : [],
+    };
+    const duplicateBackgroundData: CandidateBackgroundData = {
+      ...ruinCartographer,
+      features: ruinCartographer.features.map((feature) => ({
+        ...feature,
+        pageStart: 12,
+        pageEnd: 12,
+      })),
+    };
     const speciesCandidate = await prisma.speciesImportCandidate.create({
       data: {
         importJobId: supplementJobId,
@@ -427,7 +451,7 @@ describe.sequential("Species and Background persistence", () => {
         sourcePageEnd: 9,
         extractionMethod: "NATIVE",
         rawText: "duplicate Species source",
-        parsedData: emberkin as Prisma.InputJsonValue,
+        parsedData: duplicateSpeciesData as Prisma.InputJsonValue,
         confidence: 0.95,
         confidenceLevel: "HIGH",
         status: "NEEDS_REVIEW",
@@ -441,15 +465,20 @@ describe.sequential("Species and Background persistence", () => {
         sourcePageEnd: 13,
         extractionMethod: "NATIVE",
         rawText: "duplicate Background source",
-        parsedData: ruinCartographer as Prisma.InputJsonValue,
+        parsedData: duplicateBackgroundData as Prisma.InputJsonValue,
         confidence: 0.95,
         confidenceLevel: "HIGH",
         status: "NEEDS_REVIEW",
         duplicateBackgroundId: backgroundId,
       },
     });
-    await importSpeciesCandidate(prisma, speciesCandidate.id, emberkin, "ADD_SOURCE");
-    await importBackgroundCandidate(prisma, backgroundCandidate.id, ruinCartographer, "ADD_SOURCE");
+    await importSpeciesCandidate(prisma, speciesCandidate.id, duplicateSpeciesData, "ADD_SOURCE");
+    await importBackgroundCandidate(
+      prisma,
+      backgroundCandidate.id,
+      duplicateBackgroundData,
+      "ADD_SOURCE",
+    );
     expect(await prisma.speciesSource.count({ where: { speciesId } })).toBe(2);
     expect(await prisma.backgroundSource.count({ where: { backgroundId } })).toBe(2);
     expect(

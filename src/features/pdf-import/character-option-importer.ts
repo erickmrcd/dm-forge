@@ -8,6 +8,14 @@ import {
   type CandidateClassData,
   type CandidateFeatData,
 } from "./schemas";
+import {
+  assertCanApprove,
+  isBulkImportable,
+  legacyIssueBuckets,
+  resolveClassFeatureLevels,
+  validateClassCandidate,
+  validateFeatCandidateData,
+} from "./validation";
 
 type DatabaseClient = PrismaClient;
 type CandidateSubclass = Extract<
@@ -81,26 +89,6 @@ async function refreshJob(
   });
 }
 
-function validateClass(data: CandidateClassData) {
-  const errors: string[] = [];
-  if (data.candidateKind === "CLASS") {
-    if (!data.name.trim()) errors.push("Class name is required.");
-    if (![6, 8, 10, 12].includes(data.hitDie ?? 0)) errors.push("Choose a valid hit die.");
-    const levels = data.progression.map((row) => row.level);
-    if (levels.some((level) => level < 1 || level > 20) || new Set(levels).size !== levels.length)
-      errors.push("Progression levels must be unique values from 1 through 20.");
-  } else {
-    if (!data.subclass.name.trim()) errors.push("Subclass name is required.");
-  }
-  for (const feature of data.candidateKind === "CLASS"
-    ? [...data.features, ...data.subclasses.flatMap((subclass) => subclass.features)]
-    : data.subclass.features) {
-    if (!feature.level || feature.level < 1 || feature.level > 20)
-      errors.push(`Feature ${feature.name || "(unnamed)"} needs a level from 1 through 20.`);
-  }
-  return errors;
-}
-
 async function createSubclass(
   transaction: Prisma.TransactionClient,
   input: CandidateSubclass,
@@ -122,9 +110,10 @@ async function createSubclass(
       ruleset: book.ruleset,
     },
   });
-  if (input.features.length) {
+  const includedFeatures = input.features.filter((feature) => !feature.excluded);
+  if (includedFeatures.length) {
     await transaction.subclassFeature.createMany({
-      data: input.features.map((feature, index) => ({
+      data: includedFeatures.map((feature, index) => ({
         subclassId: subclass.id,
         name: feature.name,
         level: feature.level!,
@@ -154,7 +143,7 @@ export async function importClassCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateClassData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
   selectedParentClassId?: string,
 ) {
   return client.$transaction(async (transaction) => {
@@ -170,6 +159,8 @@ export async function importClassCandidate(
     if (!candidate) throw new Error("Class import candidate not found.");
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status))
       throw new Error("This candidate has already been resolved.");
+    if ((candidate.duplicateClassId || candidate.duplicateSubclassId) && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
     if (resolution === "SKIP") {
       await transaction.classImportCandidate.update({
         where: { id: candidate.id },
@@ -180,9 +171,24 @@ export async function importClassCandidate(
     }
     const book = candidate.importJob.sourceDocument.sourceBook;
     if (!book) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateClassSchema.parse(candidate.parsedData);
-    const errors = validateClass(data);
-    if (errors.length) throw new Error(errors.join(" "));
+    const data = resolveClassFeatureLevels(
+      parsedData ?? candidateClassSchema.parse(candidate.reviewedData ?? candidate.parsedData),
+    );
+    const validation = validateClassCandidate(data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateClassId || candidate.duplicateSubclassId),
+      parentEntityResolved:
+        data.candidateKind === "CLASS" ||
+        Boolean(selectedParentClassId || candidate.matchedParentClassId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
     const documentId = candidate.importJob.sourceDocument.id;
     const method = importMethod(candidate.extractionMethod);
     let importedClassId: string | undefined;
@@ -218,16 +224,18 @@ export async function importClassCandidate(
           });
           importedSubclassId = candidate.duplicateSubclass.id;
           await transaction.subclassFeature.createMany({
-            data: data.subclass.features.map((feature, index) => ({
-              subclassId: importedSubclassId!,
-              name: feature.name,
-              level: feature.level!,
-              description: feature.description,
-              order: index,
-              sourceDocumentId: documentId,
-              pageStart: feature.pageStart,
-              pageEnd: feature.pageEnd,
-            })),
+            data: data.subclass.features
+              .filter((feature) => !feature.excluded)
+              .map((feature, index) => ({
+                subclassId: importedSubclassId!,
+                name: feature.name,
+                level: feature.level!,
+                description: feature.description,
+                order: index,
+                sourceDocumentId: documentId,
+                pageStart: feature.pageStart,
+                pageEnd: feature.pageEnd,
+              })),
           });
           await transaction.subclassSource.create({
             data: {
@@ -314,20 +322,23 @@ export async function importClassCandidate(
       }
       if (data.progression.length)
         await transaction.classProgressionLevel.createMany({
-          data: data.progression.map((row) => ({
-            classId: importedClassId!,
-            level: row.level,
-            proficiencyBonus: row.proficiencyBonus,
-            featureNames: row.featureNames,
-            progressionData: row.progressionData as Prisma.InputJsonValue,
-            sourceDocumentId: documentId,
-            sourcePage: row.sourcePage,
-            tableConfidence: row.tableConfidence,
-          })),
+          data: [...data.progression]
+            .sort((left, right) => left.level - right.level)
+            .map((row) => ({
+              classId: importedClassId!,
+              level: row.level,
+              proficiencyBonus: row.proficiencyBonus,
+              featureNames: row.featureNames,
+              progressionData: row.progressionData as Prisma.InputJsonValue,
+              sourceDocumentId: documentId,
+              sourcePage: row.sourcePage,
+              tableConfidence: row.tableConfidence,
+            })),
         });
-      if (data.features.length)
+      const includedClassFeatures = data.features.filter((feature) => !feature.excluded);
+      if (includedClassFeatures.length)
         await transaction.classFeature.createMany({
-          data: data.features.map((feature, index) => ({
+          data: includedClassFeatures.map((feature, index) => ({
             classId: importedClassId!,
             name: feature.name,
             level: feature.level!,
@@ -349,14 +360,17 @@ export async function importClassCandidate(
           importMethod: method,
         },
       });
-      for (const subclass of data.subclasses)
+      for (const subclass of data.subclasses.filter((item) => !item.excluded))
         await createSubclass(transaction, subclass, importedClassId, book, documentId, method);
     }
     await transaction.classImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: [],
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedClassId,
         importedSubclassId,
@@ -371,7 +385,7 @@ export async function importFeatCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateFeatData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
 ) {
   return client.$transaction(async (transaction) => {
     const candidate = await transaction.featImportCandidate.findUnique({
@@ -384,6 +398,8 @@ export async function importFeatCandidate(
     if (!candidate) throw new Error("Feat import candidate not found.");
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status))
       throw new Error("This candidate has already been resolved.");
+    if (candidate.duplicateFeatId && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
     if (resolution === "SKIP") {
       await transaction.featImportCandidate.update({
         where: { id: candidate.id },
@@ -394,8 +410,20 @@ export async function importFeatCandidate(
     }
     const book = candidate.importJob.sourceDocument.sourceBook;
     if (!book) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateFeatSchema.parse(candidate.parsedData);
-    if (!data.name || !data.description) throw new Error("Feat name and description are required.");
+    const data =
+      parsedData ?? candidateFeatSchema.parse(candidate.reviewedData ?? candidate.parsedData);
+    const validation = validateFeatCandidateData(data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateFeatId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
     const documentId = candidate.importJob.sourceDocument.id;
     const method = importMethod(candidate.extractionMethod);
     const attach = async (featId: string) => {
@@ -457,8 +485,11 @@ export async function importFeatCandidate(
     await transaction.featImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: [],
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedFeatId: entityId,
       },
@@ -469,14 +500,38 @@ export async function importFeatCandidate(
 }
 
 export async function importHighConfidenceFeats(client: DatabaseClient, jobId: string) {
+  const job = await client.importJob.findUnique({
+    where: { id: jobId },
+    include: { sourceDocument: { include: { sourceBook: true } } },
+  });
+  const book = job?.sourceDocument.sourceBook;
+  if (!job || !book) return 0;
   const candidates = await client.featImportCandidate.findMany({
     where: { importJobId: jobId, confidenceLevel: "HIGH", status: "PARSED", duplicateFeatId: null },
     orderBy: { sourcePageStart: "asc" },
   });
   let imported = 0;
   for (const candidate of candidates) {
-    const parsed = candidateFeatSchema.safeParse(candidate.parsedData);
-    if (!parsed.success || !parsed.data.name || !parsed.data.description) continue;
+    const parsed = candidateFeatSchema.safeParse(candidate.reviewedData ?? candidate.parsedData);
+    if (!parsed.success) continue;
+    const validation = validateFeatCandidateData(parsed.data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: job.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: job.sourceDocument.pageCount,
+    });
+    if (
+      !isBulkImportable({
+        confidenceLevel: candidate.confidenceLevel,
+        status: candidate.status,
+        hasDuplicate: Boolean(candidate.duplicateFeatId),
+        validation,
+      })
+    )
+      continue;
     await importFeatCandidate(client, candidate.id, parsed.data);
     imported += 1;
   }

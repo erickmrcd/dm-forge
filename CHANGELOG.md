@@ -6,6 +6,11 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Fixed
 
+- Added a shared, ruleset-aware candidate validation contract with stable `INFO`, `WARNING`, and blocking `ERROR` diagnostics across every private PDF content type.
+- Revalidated saved manual corrections and final approval data, preserving immutable parser output separately from resumable reviewed data.
+- Hardened complete Class aggregate validation for 1–20 progression gaps and duplicates, feature/progression conflicts, subclass boundaries, and granular source ranges.
+- Prevented high-confidence bulk imports when candidates have blocking validation, low confidence, or a duplicate that requires an explicit decision.
+- Isolated unexpected candidate-validator failures so one malformed candidate no longer aborts persistence of the whole import job.
 - Improved Spanish D&D 5e ability-score grid parsing with native PDF geometry and modifier validation.
 - Improved monster statblock name detection by associating headings with classification, Armor Class, Hit Points, and Speed.
 - Reduced false association with lore, chapter, and unrelated page headings.
@@ -20,6 +25,8 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Added
 
+- Added hierarchical Class import previews, issue-to-editor/source navigation, explicit subentity exclusions, Review queue filters, and error-first prioritization.
+- Added persisted `reviewedData`, common validation issues, and validation timestamps to all private import candidate types.
 - Windows x64 standalone distribution build with a self-contained .NET launcher.
 - Bundled, pinned Node.js, PostgreSQL, PyInstaller PDF worker, Tesseract OCR, and `eng`/`spa`/`osd` language data.
 - Private Local AppData layout, generated PostgreSQL credentials, saved dynamic ports, first-run cluster initialization, production migrations, and idempotent SRD bootstrap.

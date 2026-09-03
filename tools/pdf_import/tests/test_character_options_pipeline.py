@@ -258,8 +258,8 @@ class CharacterClassPipelineTests(unittest.TestCase):
     def test_missing_progression_is_review_warning_not_fatal(self):
         _candidate, parsed = self.parse([page(1, WARDEN_HEADER.replace("1 +2 Guardian's Mark 2\n2 +2 Earthen Step 2\n3 +2 Warden Path 3", ""))])
         issues = validate_character_option(parsed)
-        self.assertIn("TABLE_NOT_FOUND", [issue["code"] for issue in issues])
-        self.assertFalse(any(issue["severity"] == "INVALID" and issue["field"] == "progression" for issue in issues))
+        self.assertIn("CLASS_PROGRESSION_NOT_DETECTED", [issue["code"] for issue in issues])
+        self.assertFalse(any(issue["severity"] == "ERROR" and issue["field"] == "progression" for issue in issues))
 
     def test_native_multipage_worker_contract(self):
         with tempfile.TemporaryDirectory() as directory:

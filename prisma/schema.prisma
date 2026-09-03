@@ -786,6 +786,9 @@ model SpeciesImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel
@@ -825,6 +828,9 @@ model BackgroundImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel
@@ -857,6 +863,9 @@ model ClassImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel
@@ -896,6 +905,9 @@ model FeatImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel
@@ -1047,6 +1059,9 @@ model MonsterImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel
@@ -1114,6 +1129,9 @@ model SpellImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel
@@ -1191,6 +1209,9 @@ model MagicItemImportCandidate {
   rawText                String
   sourceFragments        Json             @default("[]")
   parsedData             Json
+  reviewedData           Json?
+  validationIssues       Json             @default("[]")
+  validatedAt            DateTime?
   fieldConfidence        Json             @default("{}")
   confidence             Decimal          @db.Decimal(5, 4)
   confidenceLevel        ConfidenceLevel

@@ -124,11 +124,12 @@ export const candidateMagicItemSchema = z
 
 export const candidateFeatureSchema = z.object({
   name: z.string(),
-  level: z.number().int().min(1).max(20).nullable(),
+  level: z.number().int().nullable(),
   description: z.string(),
   order: z.number().int().nonnegative(),
-  pageStart: z.number().int().positive().nullable(),
-  pageEnd: z.number().int().positive().nullable(),
+  pageStart: z.number().int().nullable(),
+  pageEnd: z.number().int().nullable(),
+  excluded: z.boolean().optional(),
 });
 
 export const candidateSubclassDataSchema = z.object({
@@ -136,8 +137,9 @@ export const candidateSubclassDataSchema = z.object({
   description: nullableString,
   parentClassName: nullableString,
   features: z.array(candidateFeatureSchema),
-  pageStart: z.number().int().positive(),
-  pageEnd: z.number().int().positive(),
+  pageStart: z.number().int(),
+  pageEnd: z.number().int(),
+  excluded: z.boolean().optional(),
 });
 
 export const candidateClassSchema = z.discriminatedUnion("candidateKind", [
@@ -157,7 +159,7 @@ export const candidateClassSchema = z.discriminatedUnion("candidateKind", [
     startingGold: nullableString,
     progression: z.array(
       z.object({
-        level: z.number().int().min(1).max(20),
+        level: z.number().int(),
         proficiencyBonus: nullableInteger,
         featureNames: z.array(z.string()),
         progressionData: z.record(z.string(), z.unknown()),
@@ -195,8 +197,9 @@ export const candidateSpeciesTraitSchema = z.object({
   name: z.string(),
   description: z.string(),
   order: z.number().int().nonnegative(),
-  pageStart: z.number().int().positive().nullable(),
-  pageEnd: z.number().int().positive().nullable(),
+  pageStart: z.number().int().nullable(),
+  pageEnd: z.number().int().nullable(),
+  excluded: z.boolean().optional(),
 });
 
 export const candidateSpeciesVariantSchema = z.object({
@@ -207,8 +210,9 @@ export const candidateSpeciesVariantSchema = z.object({
   abilityScoreBonuses: z.array(abilityScoreBonusSchema),
   abilityScoreSourceText: nullableString,
   traits: z.array(candidateSpeciesTraitSchema),
-  pageStart: z.number().int().positive(),
-  pageEnd: z.number().int().positive(),
+  pageStart: z.number().int(),
+  pageEnd: z.number().int(),
+  excluded: z.boolean().optional(),
 });
 
 export const candidateSpeciesSchema = z.discriminatedUnion("candidateKind", [
@@ -260,8 +264,9 @@ export const candidateBackgroundFeatureSchema = z.object({
   name: z.string(),
   description: z.string(),
   order: z.number().int().nonnegative(),
-  pageStart: z.number().int().positive().nullable(),
-  pageEnd: z.number().int().positive().nullable(),
+  pageStart: z.number().int().nullable(),
+  pageEnd: z.number().int().nullable(),
+  excluded: z.boolean().optional(),
 });
 
 export const candidateBackgroundSchema = z
@@ -284,10 +289,12 @@ export const candidateBackgroundSchema = z
   .strict();
 
 const issueSchema = z.object({
-  severity: z.enum(["INVALID", "WARNING"]),
+  severity: z.enum(["INFO", "WARNING", "ERROR", "INVALID"]),
   field: z.string(),
   code: z.string(),
   message: z.string(),
+  page: z.number().int().positive().optional(),
+  relatedEntityId: z.string().optional(),
 });
 
 const textItemSchema = z.object({

@@ -9,40 +9,21 @@ import {
   approveCandidateAction,
   importHighConfidenceAction,
   rejectCandidateAction,
+  saveCandidateReviewAction,
 } from "../../../actions";
 import { ContentCandidateReview } from "../../../content-review";
 import { CharacterOptionReview } from "../../../character-option-review";
 import { SpeciesBackgroundReview } from "../../../species-background-review";
+import { isBulkImportable, validationFromPersisted } from "@/features/pdf-import/validation";
+import {
+  matchesReviewFilter,
+  normalizedReviewFilter,
+  ReviewQueueFilters,
+  reviewPriority,
+} from "../../../review-queue-filters";
+import { ReviewDiagnostics } from "../../../review-diagnostics";
 
 const pendingStatuses = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
-
-type ReviewIssue = { field: string; message: string; code?: string };
-
-function issueList(value: unknown): ReviewIssue[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(
-    (item): item is ReviewIssue =>
-      typeof item === "object" &&
-      item !== null &&
-      "field" in item &&
-      "message" in item &&
-      typeof item.field === "string" &&
-      typeof item.message === "string",
-  );
-}
-
-function groupAbilityIssues(value: ReviewIssue[]): ReviewIssue[] {
-  const missing = value.filter((issue) => issue.code === "MISSING_ABILITY");
-  if (missing.length < 2) return value;
-  return [
-    ...value.filter((issue) => issue.code !== "MISSING_ABILITY"),
-    {
-      field: "Ability scores",
-      code: "MISSING_ABILITY_GRID",
-      message: `Ability scores could not be reconstructed (${missing.map((issue) => issue.field).join(", ")} missing).`,
-    },
-  ];
-}
 
 function parserTechnicalDetails(value: unknown): Record<string, unknown> | null {
   if (!Array.isArray(value)) return null;
@@ -59,15 +40,6 @@ function parserTechnicalDetails(value: unknown): Record<string, unknown> | null 
     }
   }
   return null;
-}
-
-function fieldScores(value: unknown): Record<string, number> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value).filter(
-      (entry): entry is [string, number] => typeof entry[1] === "number",
-    ),
-  );
 }
 
 function TextField({
@@ -116,7 +88,12 @@ export default async function MonsterReviewPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ candidate?: string; error?: string; notice?: string }>;
+  searchParams: Promise<{
+    candidate?: string;
+    error?: string;
+    notice?: string;
+    filter?: string;
+  }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const importType = await prisma.importJob.findUnique({ where: { id }, select: { type: true } });
@@ -131,42 +108,76 @@ export default async function MonsterReviewPage({
   }
   const job = await prisma.importJob.findUnique({
     where: { id },
-    include: {
-      sourceDocument: { include: { sourceBook: true } },
-      candidates: {
+    include: { sourceDocument: { include: { sourceBook: true } } },
+  });
+  if (!job) notFound();
+  const candidates = await prisma.monsterImportCandidate.findMany({
+    where: { importJobId: job.id },
+    select: {
+      id: true,
+      sourcePageStart: true,
+      sourcePageEnd: true,
+      status: true,
+      confidenceLevel: true,
+      validationIssues: true,
+      validationErrors: true,
+      warnings: true,
+      duplicateMonsterId: true,
+    },
+    orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
+  });
+  const filter = normalizedReviewFilter(query.filter);
+  const visibleCandidates = candidates
+    .filter((candidate) => matchesReviewFilter(candidate, filter))
+    .sort(
+      (left, right) =>
+        reviewPriority(left) - reviewPriority(right) ||
+        left.sourcePageStart - right.sourcePageStart,
+    );
+  const selectedSummary =
+    visibleCandidates.find((candidate) => candidate.id === query.candidate) ??
+    visibleCandidates.find((candidate) => pendingStatuses.has(candidate.status)) ??
+    visibleCandidates[0];
+  const selected = selectedSummary
+    ? await prisma.monsterImportCandidate.findUnique({
+        where: { id: selectedSummary.id },
         include: {
           duplicateMonster: { include: { sources: { include: { sourceBook: true } } } },
           importedMonster: true,
         },
-        orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
-      },
-    },
-  });
-  if (!job) notFound();
-  const requested = job.candidates.find((candidate) => candidate.id === query.candidate);
-  const selected =
-    requested ??
-    job.candidates.find((candidate) => pendingStatuses.has(candidate.status)) ??
-    job.candidates[0];
+      })
+    : null;
   const counts = {
-    detected: job.candidates.length,
-    high: job.candidates.filter((candidate) => candidate.confidenceLevel === "HIGH").length,
-    review: job.candidates.filter((candidate) => candidate.status === "NEEDS_REVIEW").length,
-    failed: job.candidates.filter((candidate) => candidate.status === "FAILED").length,
-    imported: job.candidates.filter((candidate) => candidate.status === "IMPORTED").length,
-    skipped: job.candidates.filter((candidate) => candidate.status === "REJECTED").length,
+    detected: candidates.length,
+    high: candidates.filter((candidate) => candidate.confidenceLevel === "HIGH").length,
+    review: candidates.filter((candidate) => candidate.status === "NEEDS_REVIEW").length,
+    failed: candidates.filter((candidate) => candidate.status === "FAILED").length,
+    imported: candidates.filter((candidate) => candidate.status === "IMPORTED").length,
+    skipped: candidates.filter((candidate) => candidate.status === "REJECTED").length,
   };
-  const bulkEligible = job.candidates.filter(
-    (candidate) =>
-      candidate.status === "PARSED" &&
-      candidate.confidenceLevel === "HIGH" &&
-      !candidate.duplicateMonsterId,
+  const bulkEligible = candidates.filter((candidate) =>
+    isBulkImportable({
+      confidenceLevel: candidate.confidenceLevel,
+      status: candidate.status,
+      hasDuplicate: Boolean(candidate.duplicateMonsterId),
+      validation: validationFromPersisted(
+        candidate.validationIssues,
+        candidate.validationErrors,
+        candidate.warnings,
+      ),
+    }),
   ).length;
-  const parsed = selected ? candidateMonsterSchema.safeParse(selected.parsedData) : null;
+  const parsed = selected
+    ? candidateMonsterSchema.safeParse(selected.reviewedData ?? selected.parsedData)
+    : null;
   const data = parsed?.success ? parsed.data : null;
-  const errors = selected ? groupAbilityIssues(issueList(selected.validationErrors)) : [];
-  const warnings = selected ? issueList(selected.warnings) : [];
-  const scores = selected ? fieldScores(selected.fieldConfidence) : {};
+  const selectedValidation = selected
+    ? validationFromPersisted(
+        selected.validationIssues,
+        selected.validationErrors,
+        selected.warnings,
+      )
+    : { valid: false, issues: [] };
   const technicalDetails = selected ? parserTechnicalDetails(selected.sourceFragments) : null;
   const showTechnicalDetails =
     process.env.NODE_ENV === "development" || process.env.PDF_IMPORT_DEBUG === "true";
@@ -212,12 +223,13 @@ export default async function MonsterReviewPage({
           </form>
         ) : null}
       </div>
-      {job.candidates.length ? (
+      <ReviewQueueFilters jobId={job.id} active={filter} />
+      {visibleCandidates.length ? (
         <nav className="candidate-strip" aria-label="Import candidates">
-          {job.candidates.map((candidate, index) => (
+          {visibleCandidates.map((candidate, index) => (
             <Link
               className={`candidate-chip${candidate.id === selected?.id ? " active" : ""}`}
-              href={`/compendium/import/jobs/${job.id}/review?candidate=${candidate.id}`}
+              href={`/compendium/import/jobs/${job.id}/review?candidate=${candidate.id}&filter=${filter}`}
               key={candidate.id}
             >
               <strong>{index + 1}</strong>
@@ -263,6 +275,8 @@ export default async function MonsterReviewPage({
                 <iframe
                   className="source-frame"
                   src={`/api/source-documents/${job.sourceDocument.id}#page=${selected.sourcePageStart}`}
+                  name={`source-viewer-${selected.id}`}
+                  loading="lazy"
                   title={`Source page ${selected.sourcePageStart}`}
                 />
                 <Link
@@ -302,28 +316,17 @@ export default async function MonsterReviewPage({
                 {job.sourceDocument.sourceBook?.title ?? "Private source"}
               </span>
             </div>
-            {errors.length || warnings.length ? (
-              <div className="candidate-issues">
-                {errors.map((issue, index) => (
-                  <p className="form-error" key={`error-${index}`}>
-                    <strong>{issue.field}:</strong> {issue.message}
-                  </p>
-                ))}
-                {warnings.map((issue, index) => (
-                  <p className="form-warning" key={`warning-${index}`}>
-                    <strong>{issue.field}:</strong> {issue.message}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-            <div className="confidence-row">
-              {Object.entries(scores).map(([field, score]) => (
-                <span className="badge" key={field}>
-                  {field} {Math.round(score * 100)}%
-                </span>
-              ))}
-            </div>
+            <ReviewDiagnostics
+              validationIssues={selected.validationIssues}
+              validationErrors={selected.validationErrors}
+              warnings={selected.warnings}
+              fieldConfidence={selected.fieldConfidence}
+              sourceDocumentId={job.sourceDocument.id}
+              sourceTarget={`source-viewer-${selected.id}`}
+            />
             <form action={approveCandidateAction.bind(null, selected.id)}>
+              <input type="hidden" name="contentType" value="MONSTERS" />
+              <input type="hidden" name="jobId" value={job.id} />
               <div className="form-grid">
                 <TextField label="Name" name="name" value={data.name} />
                 <TextField label="Size" name="size" value={data.size} />
@@ -461,10 +464,16 @@ export default async function MonsterReviewPage({
                   <p>
                     <strong>Existing:</strong> {selected.duplicateMonster.name} ·{" "}
                     {selected.duplicateMonster.sourceReference ||
-                      selected.duplicateMonster.sourceType}
+                      selected.duplicateMonster.sourceType}{" "}
+                    · {selected.duplicateMonster.ruleset} · AC{" "}
+                    {selected.duplicateMonster.armorClass} · HP{" "}
+                    {selected.duplicateMonster.hitPoints} · CR{" "}
+                    {selected.duplicateMonster.challengeRating}
                   </p>
                   <p>
-                    <strong>Candidate:</strong> {data.name} · {job.sourceDocument.sourceBook?.title}
+                    <strong>Candidate:</strong> {data.name} · {job.sourceDocument.sourceBook?.title}{" "}
+                    · {job.sourceDocument.sourceBook?.ruleset} · AC {data.armorClass ?? "?"} · HP{" "}
+                    {data.hitPoints ?? "?"} · CR {data.challengeRating || "?"}
                   </p>
                   <label htmlFor="duplicateResolution">Resolution</label>
                   <select
@@ -488,9 +497,27 @@ export default async function MonsterReviewPage({
               ) : null}
               <div className="form-actions">
                 {pendingStatuses.has(selected.status) ? (
-                  <button className="button button-primary" type="submit">
-                    <Check size={14} /> Approve and import
-                  </button>
+                  <>
+                    <button
+                      className="button"
+                      type="submit"
+                      formAction={saveCandidateReviewAction.bind(null, selected.id)}
+                    >
+                      Save changes
+                    </button>
+                    <button
+                      className="button button-primary"
+                      type="submit"
+                      disabled={!selectedValidation.valid}
+                      title={
+                        selectedValidation.valid
+                          ? "Approve and import"
+                          : "Save corrections and resolve validation errors first"
+                      }
+                    >
+                      <Check size={14} /> Approve and import
+                    </button>
+                  </>
                 ) : (
                   <span className="muted small">This candidate has already been resolved.</span>
                 )}

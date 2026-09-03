@@ -12,16 +12,16 @@ def validate_magic_item(data: dict) -> list[dict]:
         issues.append({"severity": severity, "field": field, "code": code, "message": message})
 
     if not data.get("name"):
-        add("INVALID", "name", "REQUIRED", "Magic item name is required.")
+        add("ERROR", "name", "ENTITY_NAME_MISSING", "Magic item name is required.")
     if data.get("category") not in CATEGORIES:
-        add("INVALID", "category", "UNKNOWN_CATEGORY", "Magic item category was not recognized.")
+        add("ERROR", "category", "MAGIC_ITEM_CATEGORY_UNKNOWN", "Magic item category was not recognized.")
     elif data.get("category") == "OTHER":
         add("WARNING", "category", "GENERIC_CATEGORY", "The item category needs review.")
     if data.get("rarity") not in RARITIES:
-        add("INVALID", "rarity", "INVALID_RARITY", "Magic item rarity is invalid.")
+        add("ERROR", "rarity", "MAGIC_ITEM_RARITY_INVALID", "Magic item rarity is invalid.")
     elif data.get("rarity") == "UNKNOWN":
         add("WARNING", "rarity", "UNKNOWN_RARITY", "The rarity was not recognized.")
     if not data.get("description"):
-        add("INVALID", "description", "REQUIRED", "Magic item description is required.")
+        add("ERROR", "description", "MAGIC_ITEM_DESCRIPTION_MISSING", "Magic item description is required.")
     return issues
 

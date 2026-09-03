@@ -89,7 +89,10 @@ Python: native/render → preprocessing → adaptive local OCR
 atomic result.json → MonsterImportCandidate rows
         |
         v
-review + explicit duplicate resolution
+persist parsedData + validation issues
+        |
+        v
+reviewedData + revalidation + explicit duplicate resolution
         |
         v
 typed domain entity + typed Source relation
@@ -128,6 +131,10 @@ Private source documents do not own imported domain entities. Soft-deleting a do
 Class approval is a single database transaction covering the class, progression rows, class features, embedded subclasses, subclass features, and all source rows. Species approval similarly covers the Species, traits, embedded Variants, Variant traits, and source rows. Background approval covers the Background, features, characteristic tables, optional unambiguous Origin Feat relation, and source. Standalone subclass and Variant approvals are separately atomic and do not update their parents. Restrictive content foreign keys prevent an accidental parent delete from cascading through a hierarchy; callers must explicitly inspect and remove dependants.
 
 Confidence describes extraction/parser evidence and is persisted as global plus per-field factors. Domain validation is evaluated separately: a confidently read but implausible value remains visible with a validation warning/error and routes to Review without rewriting the confidence evidence. Review screens render these two channels separately.
+
+Parsing, confidence, and validation are separate contracts. Parsing reconstructs the apparent document structure, confidence records extraction evidence, and validation checks whether that structure is coherent for the selected ruleset and source scope. The common validation result uses stable issue codes with `INFO`, `WARNING`, or blocking `ERROR` severity. Every manual save and final approval reruns the same domain validator; approval is allowed only when no unresolved `ERROR` remains. Unexpected validator exceptions fail only the affected candidate.
+
+Candidate persistence keeps the original `parsedData` unchanged and stores user corrections in `reviewedData`, together with the latest validation issues and timestamp. Review reloads `reviewedData` when present, so saved corrections survive browser refreshes and application restarts. Final entities are created from reviewed data in the existing per-aggregate transactions. High-confidence bulk import additionally requires a valid, parsed, non-duplicate candidate; low-confidence and duplicate candidates always remain manual decisions.
 
 ## Deliberate limits
 

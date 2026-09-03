@@ -6,6 +6,7 @@ import {
   importClassCandidate,
   importFeatCandidate,
 } from "../src/features/pdf-import/character-option-importer";
+import { saveCandidateReview } from "../src/features/pdf-import/review-state";
 import type { CandidateClassData, CandidateFeatData } from "../src/features/pdf-import/schemas";
 import type { Prisma } from "../src/generated/prisma/client";
 
@@ -354,5 +355,43 @@ describe.sequential("character option persistence", () => {
         where: { featId: result.entityId!, pageStart: 40, pageEnd: 41 },
       }),
     ).toBe(1);
+  });
+
+  it("persists reviewed data separately and restores it when review resumes", async () => {
+    const parsed: CandidateFeatData = {
+      name: "",
+      prerequisiteText: null,
+      repeatable: null,
+      description: "",
+    };
+    const candidate = await prisma.featImportCandidate.create({
+      data: {
+        importJobId: featJobId,
+        sourcePageStart: 44,
+        sourcePageEnd: 44,
+        extractionMethod: "NATIVE",
+        rawText: "fictional incomplete feat",
+        parsedData: parsed,
+        confidence: 0.96,
+        confidenceLevel: "HIGH",
+        status: "NEEDS_REVIEW",
+      },
+    });
+    const formData = new FormData();
+    formData.set("name", `Patient Cartographer ${suffix}`);
+    formData.set("description", "You can retrace routes you deliberately studied.");
+    formData.set("repeatable", "false");
+
+    const saved = await saveCandidateReview(prisma, candidate.id, "FEATS", formData);
+    expect(saved.validation.valid).toBe(true);
+
+    const resumed = await prisma.featImportCandidate.findUniqueOrThrow({
+      where: { id: candidate.id },
+    });
+    expect(resumed.parsedData).toEqual(parsed);
+    expect(resumed.reviewedData).toMatchObject({ name: `Patient Cartographer ${suffix}` });
+    expect(resumed.validationIssues).toEqual([]);
+    expect(resumed.validatedAt).toBeInstanceOf(Date);
+    expect(resumed.status).toBe("PARSED");
   });
 });

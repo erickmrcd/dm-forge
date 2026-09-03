@@ -1,7 +1,13 @@
 import type { Prisma, PrismaClient } from "../../generated/prisma/client";
 import { slugify } from "../../domain/monster";
 import { candidateMonsterSchema, type CandidateMonsterData } from "./schemas";
-import { importableMonsterData, validateCandidate } from "./monster-data";
+import { importableMonsterData } from "./monster-data";
+import {
+  assertCanApprove,
+  isBulkImportable,
+  legacyIssueBuckets,
+  validateMonsterCandidate,
+} from "./validation";
 
 export type DuplicateResolution = "ADD_SOURCE" | "KEEP_SEPARATE" | "REPLACE" | "SKIP";
 type DatabaseClient = PrismaClient;
@@ -79,7 +85,7 @@ export async function importMonsterCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateMonsterData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
 ): Promise<{ jobId: string; monsterId: string | null }> {
   return client.$transaction(async (transaction) => {
     const candidate = await transaction.monsterImportCandidate.findUnique({
@@ -93,6 +99,8 @@ export async function importMonsterCandidate(
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status)) {
       throw new Error("This candidate has already been resolved.");
     }
+    if (candidate.duplicateMonsterId && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
 
     if (resolution === "SKIP") {
       await transaction.monsterImportCandidate.update({
@@ -105,15 +113,23 @@ export async function importMonsterCandidate(
 
     const sourceBook = candidate.importJob.sourceDocument.sourceBook;
     if (!sourceBook) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateMonsterSchema.parse(candidate.parsedData);
-    const issues = validateCandidate(data);
-    const errors = issues.filter((issue) => issue.severity === "INVALID");
-    const warnings = issues.filter((issue) => issue.severity === "WARNING");
-    if (errors.length) throw new Error(errors.map((issue) => issue.message).join(" "));
+    const data =
+      parsedData ?? candidateMonsterSchema.parse(candidate.reviewedData ?? candidate.parsedData);
+    const validation = validateMonsterCandidate(data, {
+      ruleset: sourceBook.ruleset,
+      privateImport: true,
+      sourceBookId: sourceBook.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateMonsterId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
 
     const sourceReference = `${sourceBook.title} · p. ${candidate.sourcePageStart}`;
     const duplicate = candidate.duplicateMonster;
-    if (duplicate && !resolution) throw new Error("Choose how to resolve the possible duplicate.");
 
     let monsterId: string;
     if (duplicate && resolution === "ADD_SOURCE") {
@@ -152,9 +168,11 @@ export async function importMonsterCandidate(
     await transaction.monsterImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: errors,
-        warnings,
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedMonsterId: monsterId,
       },
@@ -175,17 +193,32 @@ export async function importHighConfidenceCandidates(
       status: "PARSED",
       duplicateMonsterId: null,
     },
+    include: { importJob: { include: { sourceDocument: { include: { sourceBook: true } } } } },
     orderBy: { sourcePageStart: "asc" },
   });
   let imported = 0;
   for (const candidate of candidates) {
-    const data = candidateMonsterSchema.safeParse(candidate.parsedData);
+    const data = candidateMonsterSchema.safeParse(candidate.reviewedData ?? candidate.parsedData);
+    const book = candidate.importJob.sourceDocument.sourceBook;
+    if (!data.success || !book) continue;
+    const validation = validateMonsterCandidate(data.data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+    });
     if (
-      !data.success ||
-      validateCandidate(data.data).some((issue) => issue.severity === "INVALID")
-    ) {
+      !isBulkImportable({
+        confidenceLevel: candidate.confidenceLevel,
+        status: candidate.status,
+        hasDuplicate: Boolean(candidate.duplicateMonsterId),
+        validation,
+      })
+    )
       continue;
-    }
     await importMonsterCandidate(client, candidate.id, data.data, "KEEP_SEPARATE");
     imported += 1;
   }

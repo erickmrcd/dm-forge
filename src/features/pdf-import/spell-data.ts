@@ -2,6 +2,7 @@ import type { Prisma } from "../../generated/prisma/client";
 import { candidateSpellSchema, type CandidateSpellData } from "./schemas";
 import type { CandidateIssue } from "./monster-data";
 import { normalizedMonsterName } from "./monster-data";
+import { validateSpellCandidateData } from "./validation";
 
 export function candidateSpellFromFormData(
   formData: FormData,
@@ -37,37 +38,14 @@ export function candidateSpellFromFormData(
 }
 
 export function validateSpellCandidate(data: CandidateSpellData): CandidateIssue[] {
-  const issues: CandidateIssue[] = [];
-  const add = (
-    severity: CandidateIssue["severity"],
-    field: string,
-    code: string,
-    message: string,
-  ) => issues.push({ severity, field, code, message });
-  if (!data.name) add("INVALID", "name", "REQUIRED", "Spell name is required.");
-  if (data.level === null || data.level < 0 || data.level > 9)
-    add("INVALID", "level", "INVALID_LEVEL", "Spell level must be between 0 and 9.");
-  if (!data.school) add("INVALID", "school", "UNKNOWN_SCHOOL", "Choose a valid spell school.");
-  for (const [field, value] of [
-    ["castingTime", data.castingTime],
-    ["range", data.range],
-    ["duration", data.duration],
-    ["description", data.description],
-  ] as const) {
-    if (!value) add("INVALID", field, "REQUIRED", `${field} is required.`);
-  }
-  if (!data.verbal && !data.somatic && !data.material)
-    add("WARNING", "components", "NO_COMPONENTS", "No components are selected.");
-  if (data.material && !data.materialDescription)
-    add("WARNING", "materialDescription", "MATERIAL_TEXT_MISSING", "Material text is missing.");
-  return issues;
+  return validateSpellCandidateData(data).issues;
 }
 
 export function importableSpellData(
   data: CandidateSpellData,
   sourceReference: string,
 ): Prisma.SpellUncheckedCreateInput {
-  const errors = validateSpellCandidate(data).filter((issue) => issue.severity === "INVALID");
+  const errors = validateSpellCandidate(data).filter((issue) => issue.severity === "ERROR");
   if (errors.length) throw new Error(errors.map((issue) => issue.message).join(" "));
   return {
     slug: "",
