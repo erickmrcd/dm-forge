@@ -8,7 +8,7 @@ def validate_background(data: dict) -> list[dict]:
         issues.append({"severity": severity, "field": field, "code": code, "message": message})
 
     if not data.get("name"):
-        add("INVALID", "name", "REQUIRED", "Background name is required.")
+        add("ERROR", "name", "ENTITY_NAME_MISSING", "Background name is required.")
     if not data.get("skillProficiencies"):
         add("WARNING", "skillProficiencies", "SKILLS_NOT_DETECTED", "Skill proficiencies were not detected.")
     if not data.get("features") and not data.get("originFeatText"):

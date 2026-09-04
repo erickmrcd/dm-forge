@@ -7,8 +7,15 @@ import {
   type CandidateMagicItemData,
   type CandidateSpellData,
 } from "./schemas";
-import { importableMagicItemData, validateMagicItemCandidate } from "./magic-item-data";
-import { importableSpellData, validateSpellCandidate } from "./spell-data";
+import { importableMagicItemData } from "./magic-item-data";
+import { importableSpellData } from "./spell-data";
+import {
+  assertCanApprove,
+  isBulkImportable,
+  legacyIssueBuckets,
+  validateMagicItemCandidateData,
+  validateSpellCandidateData,
+} from "./validation";
 
 type DatabaseClient = PrismaClient;
 
@@ -88,7 +95,7 @@ export async function importSpellCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateSpellData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
 ) {
   return client.$transaction(async (transaction) => {
     const candidate = await transaction.spellImportCandidate.findUnique({
@@ -101,6 +108,8 @@ export async function importSpellCandidate(
     if (!candidate) throw new Error("Spell import candidate not found.");
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status))
       throw new Error("This candidate has already been resolved.");
+    if (candidate.duplicateSpellId && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
     if (resolution === "SKIP") {
       await transaction.spellImportCandidate.update({
         where: { id: candidate.id },
@@ -111,11 +120,20 @@ export async function importSpellCandidate(
     }
     const book = candidate.importJob.sourceDocument.sourceBook;
     if (!book) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateSpellSchema.parse(candidate.parsedData);
-    const issues = validateSpellCandidate(data);
-    const errors = issues.filter((issue) => issue.severity === "INVALID");
-    const warnings = issues.filter((issue) => issue.severity === "WARNING");
-    if (errors.length) throw new Error(errors.map((issue) => issue.message).join(" "));
+    const data =
+      parsedData ?? candidateSpellSchema.parse(candidate.reviewedData ?? candidate.parsedData);
+    const validation = validateSpellCandidateData(data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateSpellId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
     const reference = sourceReference(
       book.title,
       candidate.sourcePageStart,
@@ -162,9 +180,11 @@ export async function importSpellCandidate(
     await transaction.spellImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: errors,
-        warnings,
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedSpellId: entityId,
       },
@@ -178,7 +198,7 @@ export async function importMagicItemCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateMagicItemData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
 ) {
   return client.$transaction(async (transaction) => {
     const candidate = await transaction.magicItemImportCandidate.findUnique({
@@ -191,6 +211,8 @@ export async function importMagicItemCandidate(
     if (!candidate) throw new Error("Magic item import candidate not found.");
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status))
       throw new Error("This candidate has already been resolved.");
+    if (candidate.duplicateMagicItemId && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
     if (resolution === "SKIP") {
       await transaction.magicItemImportCandidate.update({
         where: { id: candidate.id },
@@ -201,11 +223,20 @@ export async function importMagicItemCandidate(
     }
     const book = candidate.importJob.sourceDocument.sourceBook;
     if (!book) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateMagicItemSchema.parse(candidate.parsedData);
-    const issues = validateMagicItemCandidate(data);
-    const errors = issues.filter((issue) => issue.severity === "INVALID");
-    const warnings = issues.filter((issue) => issue.severity === "WARNING");
-    if (errors.length) throw new Error(errors.map((issue) => issue.message).join(" "));
+    const data =
+      parsedData ?? candidateMagicItemSchema.parse(candidate.reviewedData ?? candidate.parsedData);
+    const validation = validateMagicItemCandidateData(data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateMagicItemId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
     const reference = sourceReference(
       book.title,
       candidate.sourcePageStart,
@@ -252,9 +283,11 @@ export async function importMagicItemCandidate(
     await transaction.magicItemImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: errors,
-        warnings,
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedMagicItemId: entityId,
       },
@@ -269,6 +302,12 @@ export async function importHighConfidenceContentCandidates(
   jobId: string,
   type: "SPELL_PDF" | "MAGIC_ITEM_PDF",
 ) {
+  const job = await client.importJob.findUnique({
+    where: { id: jobId },
+    include: { sourceDocument: { include: { sourceBook: true } } },
+  });
+  const book = job?.sourceDocument.sourceBook;
+  if (!job || !book) return 0;
   const candidates =
     type === "SPELL_PDF"
       ? await client.spellImportCandidate.findMany({
@@ -292,18 +331,48 @@ export async function importHighConfidenceContentCandidates(
   let imported = 0;
   for (const candidate of candidates) {
     if (type === "SPELL_PDF") {
-      const parsed = candidateSpellSchema.safeParse(candidate.parsedData);
+      const parsed = candidateSpellSchema.safeParse(candidate.reviewedData ?? candidate.parsedData);
+      if (!parsed.success) continue;
+      const validation = validateSpellCandidateData(parsed.data, {
+        ruleset: book.ruleset,
+        privateImport: true,
+        sourceBookId: book.id,
+        sourceDocumentId: job.sourceDocument.id,
+        sourcePageStart: candidate.sourcePageStart,
+        sourcePageEnd: candidate.sourcePageEnd,
+        sourcePageCount: job.sourceDocument.pageCount,
+      });
       if (
-        !parsed.success ||
-        validateSpellCandidate(parsed.data).some((issue) => issue.severity === "INVALID")
+        !isBulkImportable({
+          confidenceLevel: candidate.confidenceLevel,
+          status: candidate.status,
+          hasDuplicate: false,
+          validation,
+        })
       )
         continue;
       await importSpellCandidate(client, candidate.id, parsed.data);
     } else {
-      const parsed = candidateMagicItemSchema.safeParse(candidate.parsedData);
+      const parsed = candidateMagicItemSchema.safeParse(
+        candidate.reviewedData ?? candidate.parsedData,
+      );
+      if (!parsed.success) continue;
+      const validation = validateMagicItemCandidateData(parsed.data, {
+        ruleset: book.ruleset,
+        privateImport: true,
+        sourceBookId: book.id,
+        sourceDocumentId: job.sourceDocument.id,
+        sourcePageStart: candidate.sourcePageStart,
+        sourcePageEnd: candidate.sourcePageEnd,
+        sourcePageCount: job.sourceDocument.pageCount,
+      });
       if (
-        !parsed.success ||
-        validateMagicItemCandidate(parsed.data).some((issue) => issue.severity === "INVALID")
+        !isBulkImportable({
+          confidenceLevel: candidate.confidenceLevel,
+          status: candidate.status,
+          hasDuplicate: false,
+          validation,
+        })
       )
         continue;
       await importMagicItemCandidate(client, candidate.id, parsed.data);

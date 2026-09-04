@@ -3,23 +3,25 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from tools.pdf_import.validation import ValidationIssue, ValidationSeverity, validation_issue
+
 
 DICE_PATTERN = re.compile(r"^\d+d\d+(?:\s*[+-]\s*\d+)?$", re.IGNORECASE)
 VALID_CHALLENGE_RATINGS = {"0", "1/8", "1/4", "1/2", *(str(value) for value in range(1, 31))}
 ABILITY_FIELDS = ("strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma")
 
 
-def issue(severity: str, field: str, code: str, message: str) -> dict[str, str]:
-    return {"severity": severity, "field": field, "code": code, "message": message}
+def issue(severity: ValidationSeverity, field: str, code: str, message: str) -> ValidationIssue:
+    return validation_issue(severity, code, message, field=field)
 
 
-def validate_dice_expression(value: str) -> list[dict[str, str]]:
+def validate_dice_expression(value: str) -> list[ValidationIssue]:
     if DICE_PATTERN.fullmatch(value.strip()):
         return []
     suspect = bool(re.search(r"(?:^|\W)l+d\d|d[BIl](?:\W|$)", value, re.IGNORECASE))
     return [
         issue(
-            "INVALID" if not suspect else "WARNING",
+            "ERROR" if not suspect else "WARNING",
             "hitDice",
             "SUSPECT_OCR_DICE" if suspect else "INVALID_DICE",
             f"The dice expression looks {'like a possible OCR error' if suspect else 'invalid'}: {value or '(missing)'}. It was not corrected automatically.",
@@ -27,38 +29,50 @@ def validate_dice_expression(value: str) -> list[dict[str, str]]:
     ]
 
 
-def validate_monster(monster: dict[str, Any]) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
-    for field in ("name", "size", "type", "alignment", "speed"):
-        if not monster.get(field):
-            issues.append(issue("INVALID", field, "REQUIRED", f"{field} is required."))
+def validate_monster(monster: dict[str, Any]) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    if not monster.get("name"):
+        issues.append(issue("ERROR", "name", "ENTITY_NAME_MISSING", "Monster name is required."))
+
+    missing_abilities = [field for field in ABILITY_FIELDS if monster.get(field) is None]
+    if len(missing_abilities) == len(ABILITY_FIELDS):
+        issues.append(
+            issue(
+                "ERROR",
+                "abilityScores",
+                "ABILITY_GRID_INCOMPLETE",
+                f"The ability grid could not be reconstructed ({', '.join(missing_abilities)} missing).",
+            )
+        )
+    else:
+        for field in missing_abilities:
+            issues.append(issue("ERROR", field, "ABILITY_SCORE_MISSING", f"{field} was not detected."))
 
     for field in ABILITY_FIELDS:
         score = monster.get(field)
-        if score is None:
-            issues.append(issue("INVALID", field, "MISSING_ABILITY", f"{field} was not detected."))
-        elif not isinstance(score, int) or score < 1 or score > 30:
+        if score is not None and (not isinstance(score, int) or score < 1 or score > 30):
             issues.append(
                 issue("WARNING", field, "ABILITY_OUT_OF_RANGE", f"{field} is outside the expected 1-30 range; found {score}. Review it before import.")
             )
 
     armor_class = monster.get("armorClass")
     if not isinstance(armor_class, int) or armor_class <= 0:
-        issues.append(issue("INVALID", "armorClass", "INVALID_AC", "Armor Class must be positive."))
+        issues.append(issue("ERROR", "armorClass", "MONSTER_AC_INVALID", "Armor Class must be positive."))
     elif armor_class < 5 or armor_class > 30:
         issues.append(issue("WARNING", "armorClass", "UNUSUAL_AC", f"Armor Class {armor_class} is unusual."))
 
     hit_points = monster.get("hitPoints")
     if not isinstance(hit_points, int) or hit_points <= 0:
-        issues.append(issue("INVALID", "hitPoints", "INVALID_HP", "Hit Points must be positive."))
+        issues.append(issue("ERROR", "hitPoints", "MONSTER_HP_INVALID", "Hit Points must be positive."))
     elif hit_points > 1000:
         issues.append(issue("WARNING", "hitPoints", "UNUSUAL_HP", f"Hit Points {hit_points} is unusual."))
 
-    issues.extend(validate_dice_expression(str(monster.get("hitDice") or "")))
+    if monster.get("hitDice"):
+        issues.extend(validate_dice_expression(str(monster["hitDice"])))
 
     challenge = str(monster.get("challengeRating") or "")
     if challenge not in VALID_CHALLENGE_RATINGS:
-        issues.append(issue("INVALID", "challengeRating", "INVALID_CR", f"Unsupported Challenge Rating: {challenge or '(missing)'}."))
+        issues.append(issue("ERROR", "challengeRating", "CHALLENGE_RATING_INVALID", f"Unsupported Challenge Rating: {challenge or '(missing)'}."))
 
     if not monster.get("actions"):
         issues.append(issue("WARNING", "actions", "NO_ACTIONS", "No actions were detected."))

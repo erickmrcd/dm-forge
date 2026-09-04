@@ -43,6 +43,8 @@ import { createPdfImportRetryJob } from "@/features/pdf-import/job-control";
 import { queuePdfImportJob } from "@/features/pdf-import/runner";
 import { removeJobArtifacts, removePrivateFile } from "@/features/pdf-import/storage";
 import { importJobType, type PdfContentType } from "@/features/pdf-import/upload";
+import { saveCandidateReview } from "@/features/pdf-import/review-state";
+import type { CandidateContentType } from "@/features/pdf-import/validation";
 
 function reviewErrorHref(jobId: string, candidateId: string, error: unknown) {
   const message =
@@ -112,9 +114,9 @@ export async function approveContentCandidateAction(
         throw new Error("Choose a duplicate resolution.");
       const data = candidateSpellFromFormData(
         formData,
-        candidateSpellSchema.parse(candidate.parsedData),
+        candidateSpellSchema.parse(candidate.reviewedData ?? candidate.parsedData),
       );
-      await importSpellCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      await importSpellCandidate(prisma, candidate.id, data, resolution);
       revalidatePath("/compendium/spells");
       redirect(
         `/compendium/import/jobs/${candidate.importJobId}/review?notice=Candidate+imported.`,
@@ -129,9 +131,9 @@ export async function approveContentCandidateAction(
         throw new Error("Choose a duplicate resolution.");
       const data = candidateMagicItemFromFormData(
         formData,
-        candidateMagicItemSchema.parse(candidate.parsedData),
+        candidateMagicItemSchema.parse(candidate.reviewedData ?? candidate.parsedData),
       );
-      await importMagicItemCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      await importMagicItemCandidate(prisma, candidate.id, data, resolution);
       revalidatePath("/compendium/magic-items");
       redirect(
         `/compendium/import/jobs/${candidate.importJobId}/review?notice=Candidate+imported.`,
@@ -146,14 +148,14 @@ export async function approveContentCandidateAction(
         throw new Error("Choose a duplicate resolution.");
       const data = candidateClassFromFormData(
         formData,
-        candidateClassSchema.parse(candidate.parsedData),
+        candidateClassSchema.parse(candidate.reviewedData ?? candidate.parsedData),
       );
       const selectedParent = formData.get("parentClassId");
       await importClassCandidate(
         prisma,
         candidate.id,
         data,
-        resolution ?? "KEEP_SEPARATE",
+        resolution,
         typeof selectedParent === "string" && selectedParent ? selectedParent : undefined,
       );
       revalidatePath("/compendium/classes");
@@ -169,9 +171,9 @@ export async function approveContentCandidateAction(
         throw new Error("Choose a duplicate resolution.");
       const data = candidateFeatFromFormData(
         formData,
-        candidateFeatSchema.parse(candidate.parsedData),
+        candidateFeatSchema.parse(candidate.reviewedData ?? candidate.parsedData),
       );
-      await importFeatCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      await importFeatCandidate(prisma, candidate.id, data, resolution);
       revalidatePath("/compendium/feats");
       redirect(
         `/compendium/import/jobs/${candidate.importJobId}/review?notice=Feat+candidate+imported.`,
@@ -186,14 +188,14 @@ export async function approveContentCandidateAction(
         throw new Error("Choose a duplicate resolution.");
       const data = candidateSpeciesFromFormData(
         formData,
-        candidateSpeciesSchema.parse(candidate.parsedData),
+        candidateSpeciesSchema.parse(candidate.reviewedData ?? candidate.parsedData),
       );
       const selectedParent = formData.get("parentSpeciesId");
       await importSpeciesCandidate(
         prisma,
         candidate.id,
         data,
-        resolution ?? "KEEP_SEPARATE",
+        resolution,
         typeof selectedParent === "string" && selectedParent ? selectedParent : undefined,
       );
       revalidatePath("/compendium/species");
@@ -210,9 +212,9 @@ export async function approveContentCandidateAction(
         throw new Error("Choose a duplicate resolution.");
       const data = candidateBackgroundFromFormData(
         formData,
-        candidateBackgroundSchema.parse(candidate.parsedData),
+        candidateBackgroundSchema.parse(candidate.reviewedData ?? candidate.parsedData),
       );
-      await importBackgroundCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+      await importBackgroundCandidate(prisma, candidate.id, data, resolution);
       revalidatePath("/compendium/backgrounds");
       redirect(
         `/compendium/import/jobs/${candidate.importJobId}/review?notice=Background+candidate+imported.`,
@@ -248,6 +250,36 @@ export async function rejectContentCandidateAction(candidateId: string, formData
   }
   revalidatePath(`/compendium/import/jobs/${jobId}`);
   redirect(`/compendium/import/jobs/${jobId}/review?notice=Candidate+rejected.`);
+}
+
+export async function saveCandidateReviewAction(candidateId: string, formData: FormData) {
+  const rawContentType = formData.get("contentType");
+  const contentTypes = new Set<CandidateContentType>([
+    "MONSTERS",
+    "SPELLS",
+    "MAGIC_ITEMS",
+    "CHARACTER_CLASSES",
+    "FEATS",
+    "SPECIES",
+    "BACKGROUNDS",
+  ]);
+  const contentType =
+    typeof rawContentType === "string" && contentTypes.has(rawContentType as CandidateContentType)
+      ? (rawContentType as CandidateContentType)
+      : null;
+  const fallbackJobId = String(formData.get("jobId") ?? "");
+  if (!contentType)
+    redirect(reviewErrorHref(fallbackJobId, candidateId, "Unsupported candidate content type."));
+  try {
+    const saved = await saveCandidateReview(prisma, candidateId, contentType, formData);
+    revalidatePath(`/compendium/import/jobs/${saved.jobId}`);
+    redirect(
+      `/compendium/import/jobs/${saved.jobId}/review?candidate=${encodeURIComponent(candidateId)}&notice=Review+changes+saved+and+revalidated.`,
+    );
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "digest" in error) throw error;
+    redirect(reviewErrorHref(fallbackJobId, candidateId, error));
+  }
 }
 
 export async function importHighConfidenceFeatAction(jobId: string) {
@@ -411,9 +443,9 @@ export async function approveCandidateAction(
     );
   }
   try {
-    const fallback = candidateMonsterSchema.parse(candidate.parsedData);
+    const fallback = candidateMonsterSchema.parse(candidate.reviewedData ?? candidate.parsedData);
     const data = candidateFromFormData(formData, fallback);
-    await importMonsterCandidate(prisma, candidate.id, data, resolution ?? "KEEP_SEPARATE");
+    await importMonsterCandidate(prisma, candidate.id, data, resolution);
   } catch (error) {
     redirect(reviewErrorHref(candidate.importJobId, candidate.id, error));
   }

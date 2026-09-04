@@ -64,9 +64,7 @@ describe("PDF import domain helpers", () => {
   });
 
   it("keeps valid fictional candidate data importable", () => {
-    expect(validateCandidate(candidate).filter((issue) => issue.severity === "INVALID")).toEqual(
-      [],
-    );
+    expect(validateCandidate(candidate).filter((issue) => issue.severity === "ERROR")).toEqual([]);
   });
 
   it("flags suspicious OCR dice without silently changing it", () => {

@@ -12,8 +12,16 @@ import {
   approveContentCandidateAction,
   importHighConfidenceFeatAction,
   rejectContentCandidateAction,
+  saveCandidateReviewAction,
 } from "./actions";
 import { ReviewDiagnostics } from "./review-diagnostics";
+import { isBulkImportable, validationFromPersisted } from "@/features/pdf-import/validation";
+import {
+  matchesReviewFilter,
+  normalizedReviewFilter,
+  ReviewQueueFilters,
+  reviewPriority,
+} from "./review-queue-filters";
 
 const pending = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 
@@ -38,6 +46,8 @@ function Field({
 
 function FeatureEditor({
   features,
+  sourceDocumentId,
+  sourceTarget,
 }: {
   features: Array<{
     name: string;
@@ -45,10 +55,13 @@ function FeatureEditor({
     description: string;
     pageStart: number | null;
     pageEnd: number | null;
+    excluded?: boolean;
   }>;
+  sourceDocumentId: string;
+  sourceTarget: string;
 }) {
   return (
-    <div className="field field-wide">
+    <div className="field field-wide" id="class-features-section">
       <label>Features</label>
       <div className="hierarchy-list">
         {features.map((feature, index) => (
@@ -58,6 +71,15 @@ function FeatureEditor({
               {feature.pageEnd && feature.pageEnd !== feature.pageStart
                 ? `–${feature.pageEnd}`
                 : ""}
+              {feature.pageStart ? (
+                <a
+                  className="source-jump"
+                  href={`/api/source-documents/${sourceDocumentId}#page=${feature.pageStart}`}
+                  target={sourceTarget}
+                >
+                  View source
+                </a>
+              ) : null}
             </legend>
             <div className="form-grid">
               <Field label="Name" name={`feature.${index}.name`} value={feature.name} />
@@ -76,6 +98,14 @@ function FeatureEditor({
                   defaultValue={feature.description}
                 />
               </div>
+              <label className="field field-wide checkbox-field">
+                <input
+                  type="checkbox"
+                  name={`feature.${index}.excluded`}
+                  defaultChecked={feature.excluded}
+                />
+                Exclude from import
+              </label>
             </div>
           </fieldset>
         ))}
@@ -88,10 +118,14 @@ function ClassEditor({
   data,
   parentClasses,
   defaultParentClassId,
+  sourceDocumentId,
+  sourceTarget,
 }: {
   data: CandidateClassData;
   parentClasses: Array<{ id: string; name: string }>;
   defaultParentClassId?: string;
+  sourceDocumentId: string;
+  sourceTarget: string;
 }) {
   if (data.candidateKind === "SUBCLASS") {
     return (
@@ -126,7 +160,11 @@ function ClassEditor({
             defaultValue={data.subclass.description ?? ""}
           />
         </div>
-        <FeatureEditor features={data.subclass.features} />
+        <FeatureEditor
+          features={data.subclass.features}
+          sourceDocumentId={sourceDocumentId}
+          sourceTarget={sourceTarget}
+        />
       </div>
     );
   }
@@ -159,7 +197,7 @@ function ClassEditor({
         name="toolProficiencies"
         value={data.toolProficiencies.join(", ")}
       />
-      <div className="field field-wide">
+      <div className="field field-wide" id="progression-section">
         <label htmlFor="description">Description</label>
         <textarea
           className="input"
@@ -183,7 +221,7 @@ function ClassEditor({
             </thead>
             <tbody>
               {data.progression.map((row, index) => (
-                <tr key={row.level}>
+                <tr key={`${row.level}-${index}`}>
                   <td>
                     <input
                       className="input compact-input"
@@ -214,15 +252,30 @@ function ClassEditor({
                       defaultValue={JSON.stringify(row.progressionData)}
                     />
                   </td>
-                  <td>{Math.round(row.tableConfidence * 100)}%</td>
+                  <td>
+                    {Math.round(row.tableConfidence * 100)}%
+                    {row.sourcePage ? (
+                      <a
+                        className="source-jump"
+                        href={`/api/source-documents/${sourceDocumentId}#page=${row.sourcePage}`}
+                        target={sourceTarget}
+                      >
+                        p. {row.sourcePage}
+                      </a>
+                    ) : null}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
-      <FeatureEditor features={data.features} />
-      <div className="field field-wide">
+      <FeatureEditor
+        features={data.features}
+        sourceDocumentId={sourceDocumentId}
+        sourceTarget={sourceTarget}
+      />
+      <div className="field field-wide" id="subclasses-section">
         <label htmlFor="subclassesJson">Detected subclasses (structured JSON)</label>
         <textarea
           className="input json-editor"
@@ -230,6 +283,54 @@ function ClassEditor({
           name="subclassesJson"
           defaultValue={JSON.stringify(data.subclasses, null, 2)}
         />
+        <div className="hierarchy-list">
+          {data.subclasses.map((subclass, subclassIndex) => (
+            <details className="nested-card" key={`${subclass.name}-${subclassIndex}`} open>
+              <summary>
+                {subclass.name || `Subclass ${subclassIndex + 1}`} · {subclass.features.length}{" "}
+                features · pp. {subclass.pageStart}–{subclass.pageEnd}
+              </summary>
+              <a
+                className="source-jump"
+                href={`/api/source-documents/${sourceDocumentId}#page=${subclass.pageStart}`}
+                target={sourceTarget}
+              >
+                View subclass source
+              </a>
+              <label className="checkbox-field">
+                <input
+                  type="checkbox"
+                  name={`subclass.${subclassIndex}.excluded`}
+                  defaultChecked={subclass.excluded}
+                />
+                Exclude subclass from import
+              </label>
+              {subclass.features.map((feature, featureIndex) => (
+                <label
+                  className="subentity-row checkbox-field"
+                  key={`${feature.name}-${featureIndex}`}
+                >
+                  <input
+                    type="checkbox"
+                    name={`subclass.${subclassIndex}.feature.${featureIndex}.excluded`}
+                    defaultChecked={feature.excluded}
+                  />
+                  Exclude {feature.name || `feature ${featureIndex + 1}`} (level{" "}
+                  {feature.level ?? "?"})
+                  {feature.pageStart ? (
+                    <a
+                      className="source-jump"
+                      href={`/api/source-documents/${sourceDocumentId}#page=${feature.pageStart}`}
+                      target={sourceTarget}
+                    >
+                      View p. {feature.pageStart}
+                    </a>
+                  ) : null}
+                </label>
+              ))}
+            </details>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -271,7 +372,7 @@ export async function CharacterOptionReview({
   query,
 }: {
   jobId: string;
-  query: { candidate?: string; error?: string; notice?: string };
+  query: { candidate?: string; error?: string; notice?: string; filter?: string };
 }) {
   const base = await prisma.importJob.findUnique({
     where: { id: jobId },
@@ -279,38 +380,80 @@ export async function CharacterOptionReview({
   });
   if (!base) return <p className="empty">Import job not found.</p>;
   const isClass = base.type === "CHARACTER_CLASS_PDF";
-  const raw = isClass
+  const candidates = isClass
     ? await prisma.classImportCandidate.findMany({
         where: { importJobId: jobId },
-        include: {
-          duplicateClass: true,
-          duplicateSubclass: true,
-          matchedParentClass: true,
-          importedClass: true,
-          importedSubclass: true,
+        select: {
+          id: true,
+          sourcePageStart: true,
+          sourcePageEnd: true,
+          status: true,
+          confidenceLevel: true,
+          validationIssues: true,
+          validationErrors: true,
+          warnings: true,
+          duplicateClassId: true,
+          duplicateSubclassId: true,
         },
         orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
       })
     : await prisma.featImportCandidate.findMany({
         where: { importJobId: jobId },
-        include: { duplicateFeat: true, importedFeat: true },
+        select: {
+          id: true,
+          sourcePageStart: true,
+          sourcePageEnd: true,
+          status: true,
+          confidenceLevel: true,
+          validationIssues: true,
+          validationErrors: true,
+          warnings: true,
+          duplicateFeatId: true,
+        },
         orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
       });
-  const candidates = raw.map((candidate) => ({
-    ...candidate,
-    duplicate:
-      "duplicateClass" in candidate
-        ? (candidate.duplicateClass ?? candidate.duplicateSubclass)
-        : candidate.duplicateFeat,
-  }));
-  const selected =
-    candidates.find((item) => item.id === query.candidate) ??
-    candidates.find((item) => pending.has(item.status)) ??
-    candidates[0];
+  const filter = normalizedReviewFilter(query.filter);
+  const visibleCandidates = candidates
+    .filter((candidate) => matchesReviewFilter(candidate, filter))
+    .sort(
+      (left, right) =>
+        reviewPriority(left) - reviewPriority(right) ||
+        left.sourcePageStart - right.sourcePageStart,
+    );
+  const selectedSummary =
+    visibleCandidates.find((item) => item.id === query.candidate) ??
+    visibleCandidates.find((item) => pending.has(item.status)) ??
+    visibleCandidates[0];
+  const rawSelected = selectedSummary
+    ? isClass
+      ? await prisma.classImportCandidate.findUnique({
+          where: { id: selectedSummary.id },
+          include: {
+            duplicateClass: true,
+            duplicateSubclass: true,
+            matchedParentClass: true,
+            importedClass: true,
+            importedSubclass: true,
+          },
+        })
+      : await prisma.featImportCandidate.findUnique({
+          where: { id: selectedSummary.id },
+          include: { duplicateFeat: true, importedFeat: true },
+        })
+    : null;
+  const selected = rawSelected
+    ? {
+        ...rawSelected,
+        duplicate:
+          "duplicateClass" in rawSelected
+            ? (rawSelected.duplicateClass ?? rawSelected.duplicateSubclass)
+            : rawSelected.duplicateFeat,
+      }
+    : null;
   const parsed = selected
     ? isClass
-      ? candidateClassSchema.safeParse(selected.parsedData)
-      : candidateFeatSchema.safeParse(selected.parsedData)
+      ? candidateClassSchema.safeParse(selected.reviewedData ?? selected.parsedData)
+      : candidateFeatSchema.safeParse(selected.reviewedData ?? selected.parsedData)
     : null;
   const data = parsed?.success ? parsed.data : null;
   const parentClasses =
@@ -322,10 +465,26 @@ export async function CharacterOptionReview({
         })
       : [];
   const highEligible = !isClass
-    ? candidates.filter(
-        (item) => item.status === "PARSED" && item.confidenceLevel === "HIGH" && !item.duplicate,
+    ? candidates.filter((item) =>
+        isBulkImportable({
+          confidenceLevel: item.confidenceLevel,
+          status: item.status,
+          hasDuplicate: "duplicateFeatId" in item && Boolean(item.duplicateFeatId),
+          validation: validationFromPersisted(
+            item.validationIssues,
+            item.validationErrors,
+            item.warnings,
+          ),
+        }),
       ).length
     : 0;
+  const selectedValidation = selected
+    ? validationFromPersisted(
+        selected.validationIssues,
+        selected.validationErrors,
+        selected.warnings,
+      )
+    : { valid: false, issues: [] };
   return (
     <>
       <PageHeader
@@ -359,11 +518,12 @@ export async function CharacterOptionReview({
           </form>
         ) : null}
       </div>
+      <ReviewQueueFilters jobId={jobId} active={filter} />
       <nav className="candidate-strip" aria-label="Import candidates">
-        {candidates.map((candidate, index) => (
+        {visibleCandidates.map((candidate, index) => (
           <Link
             className={`candidate-chip${candidate.id === selected?.id ? " active" : ""}`}
-            href={`/compendium/import/jobs/${jobId}/review?candidate=${candidate.id}`}
+            href={`/compendium/import/jobs/${jobId}/review?candidate=${candidate.id}&filter=${filter}`}
             key={candidate.id}
           >
             <strong>{index + 1}</strong>
@@ -400,6 +560,8 @@ export async function CharacterOptionReview({
                 <iframe
                   className="source-frame"
                   src={`/api/source-documents/${base.sourceDocument.id}#page=${selected.sourcePageStart}`}
+                  name={`source-viewer-${selected.id}`}
+                  loading="lazy"
                   title="Source pages"
                 />
                 <Link
@@ -432,10 +594,38 @@ export async function CharacterOptionReview({
               <span className="badge">{base.sourceDocument.sourceBook?.title}</span>
             </div>
             <ReviewDiagnostics
+              validationIssues={selected.validationIssues}
               validationErrors={selected.validationErrors}
               warnings={selected.warnings}
               fieldConfidence={selected.fieldConfidence}
+              sourceDocumentId={base.sourceDocument.id}
+              sourceTarget={`source-viewer-${selected.id}`}
             />
+            {isClass && "candidateKind" in data ? (
+              <div className="import-preview">
+                <strong>Will import</strong>
+                {data.candidateKind === "CLASS" ? (
+                  <span>
+                    1 Class · {data.progression.length} progression levels ·{" "}
+                    {data.features.filter((feature) => !feature.excluded).length} class features ·{" "}
+                    {data.subclasses.filter((subclass) => !subclass.excluded).length} subclasses ·{" "}
+                    {data.subclasses
+                      .filter((subclass) => !subclass.excluded)
+                      .reduce(
+                        (total, subclass) =>
+                          total + subclass.features.filter((feature) => !feature.excluded).length,
+                        0,
+                      )}{" "}
+                    subclass features
+                  </span>
+                ) : (
+                  <span>
+                    1 Subclass ·{" "}
+                    {data.subclass.features.filter((feature) => !feature.excluded).length} features
+                  </span>
+                )}
+              </div>
+            ) : null}
             <form action={approveContentCandidateAction.bind(null, selected.id)}>
               <input
                 type="hidden"
@@ -452,6 +642,8 @@ export async function CharacterOptionReview({
                       ? (selected.matchedParentClassId ?? undefined)
                       : undefined
                   }
+                  sourceDocumentId={base.sourceDocument.id}
+                  sourceTarget={`source-viewer-${selected.id}`}
                 />
               ) : (
                 <FeatEditor data={data as CandidateFeatData} />
@@ -460,7 +652,18 @@ export async function CharacterOptionReview({
                 <fieldset className="duplicate-card">
                   <legend>Possible existing {isClass ? "entry" : "feat"}</legend>
                   <p>
-                    <strong>{selected.duplicate.name}</strong>
+                    Existing: <strong>{selected.duplicate.name}</strong> ·{" "}
+                    {selected.duplicate.sourceReference || selected.duplicate.sourceType} ·{" "}
+                    {selected.duplicate.ruleset} ·{" "}
+                    {"hitDie" in selected.duplicate
+                      ? `d${selected.duplicate.hitDie} Hit Die`
+                      : "prerequisiteText" in selected.duplicate
+                        ? selected.duplicate.prerequisiteText || "no prerequisite"
+                        : "subclass entry"}
+                  </p>
+                  <p>
+                    Candidate source: {base.sourceDocument.sourceBook?.title} ·{" "}
+                    {base.sourceDocument.sourceBook?.ruleset}
                   </p>
                   <select className="input" name="duplicateResolution" defaultValue="" required>
                     <option value="" disabled>
@@ -477,9 +680,27 @@ export async function CharacterOptionReview({
               )}
               <div className="form-actions">
                 {pending.has(selected.status) ? (
-                  <button className="button button-primary" type="submit">
-                    <Check size={14} /> Approve and import
-                  </button>
+                  <>
+                    <button
+                      className="button"
+                      type="submit"
+                      formAction={saveCandidateReviewAction.bind(null, selected.id)}
+                    >
+                      Save changes
+                    </button>
+                    <button
+                      className="button button-primary"
+                      type="submit"
+                      disabled={!selectedValidation.valid}
+                      title={
+                        selectedValidation.valid
+                          ? "Approve and import"
+                          : "Save corrections and resolve validation errors first"
+                      }
+                    >
+                      <Check size={14} /> Approve and import
+                    </button>
+                  </>
                 ) : (
                   <span className="muted small">Candidate resolved.</span>
                 )}

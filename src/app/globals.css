@@ -785,6 +785,68 @@ textarea.input {
   margin-left: auto;
 }
 
+.validation-summary,
+.import-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  background: rgba(17, 22, 26, 0.64);
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.validation-summary strong,
+.import-preview strong {
+  color: var(--text);
+}
+
+.review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.85rem;
+}
+
+.review-filters a {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.38rem 0.68rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.review-filters a:hover,
+.review-filters a.active {
+  border-color: var(--accent);
+  background: rgba(201, 166, 99, 0.1);
+  color: var(--text);
+}
+
+.candidate-issues a,
+.source-jump {
+  color: var(--accent-bright);
+  text-decoration: underline;
+  text-decoration-color: rgba(221, 190, 126, 0.42);
+  text-underline-offset: 0.18em;
+}
+
+.candidate-issues a:hover,
+.source-jump:hover {
+  text-decoration-color: currentColor;
+}
+
+.subentity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
 .candidate-strip {
   display: flex;
   gap: 0.45rem;

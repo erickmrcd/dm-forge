@@ -13,8 +13,16 @@ import {
   approveContentCandidateAction,
   importHighConfidenceContentAction,
   rejectContentCandidateAction,
+  saveCandidateReviewAction,
 } from "./actions";
 import { ReviewDiagnostics } from "./review-diagnostics";
+import { isBulkImportable, validationFromPersisted } from "@/features/pdf-import/validation";
+import {
+  matchesReviewFilter,
+  normalizedReviewFilter,
+  ReviewQueueFilters,
+  reviewPriority,
+} from "./review-queue-filters";
 
 const pending = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 
@@ -191,7 +199,7 @@ export async function ContentCandidateReview({
   query,
 }: {
   jobId: string;
-  query: { candidate?: string; error?: string; notice?: string };
+  query: { candidate?: string; error?: string; notice?: string; filter?: string };
 }) {
   const base = await prisma.importJob.findUnique({
     where: { id: jobId },
@@ -199,36 +207,79 @@ export async function ContentCandidateReview({
   });
   if (!base || (base.type !== "SPELL_PDF" && base.type !== "MAGIC_ITEM_PDF")) notFound();
   const isSpell = base.type === "SPELL_PDF";
-  const rawCandidates = isSpell
+  const candidates = isSpell
     ? await prisma.spellImportCandidate.findMany({
         where: { importJobId: jobId },
-        include: {
-          duplicateSpell: { include: { sources: { include: { sourceBook: true } } } },
-          importedSpell: true,
+        select: {
+          id: true,
+          sourcePageStart: true,
+          sourcePageEnd: true,
+          status: true,
+          confidenceLevel: true,
+          validationIssues: true,
+          validationErrors: true,
+          warnings: true,
+          duplicateSpellId: true,
         },
         orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
       })
     : await prisma.magicItemImportCandidate.findMany({
         where: { importJobId: jobId },
-        include: {
-          duplicateMagicItem: { include: { sources: { include: { sourceBook: true } } } },
-          importedMagicItem: true,
+        select: {
+          id: true,
+          sourcePageStart: true,
+          sourcePageEnd: true,
+          status: true,
+          confidenceLevel: true,
+          validationIssues: true,
+          validationErrors: true,
+          warnings: true,
+          duplicateMagicItemId: true,
         },
         orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
       });
-  const candidates = rawCandidates.map((candidate) => ({
-    ...candidate,
-    duplicate:
-      "duplicateSpell" in candidate ? candidate.duplicateSpell : candidate.duplicateMagicItem,
-  }));
-  const selected =
-    candidates.find((item) => item.id === query.candidate) ??
-    candidates.find((item) => pending.has(item.status)) ??
-    candidates[0];
+  const filter = normalizedReviewFilter(query.filter);
+  const visibleCandidates = candidates
+    .filter((candidate) => matchesReviewFilter(candidate, filter))
+    .sort(
+      (left, right) =>
+        reviewPriority(left) - reviewPriority(right) ||
+        left.sourcePageStart - right.sourcePageStart,
+    );
+  const selectedSummary =
+    visibleCandidates.find((item) => item.id === query.candidate) ??
+    visibleCandidates.find((item) => pending.has(item.status)) ??
+    visibleCandidates[0];
+  const rawSelected = selectedSummary
+    ? isSpell
+      ? await prisma.spellImportCandidate.findUnique({
+          where: { id: selectedSummary.id },
+          include: {
+            duplicateSpell: { include: { sources: { include: { sourceBook: true } } } },
+            importedSpell: true,
+          },
+        })
+      : await prisma.magicItemImportCandidate.findUnique({
+          where: { id: selectedSummary.id },
+          include: {
+            duplicateMagicItem: { include: { sources: { include: { sourceBook: true } } } },
+            importedMagicItem: true,
+          },
+        })
+    : null;
+  const selected = rawSelected
+    ? {
+        ...rawSelected,
+        duplicate:
+          "duplicateSpell" in rawSelected
+            ? rawSelected.duplicateSpell
+            : rawSelected.duplicateMagicItem,
+      }
+    : null;
   const parsed = selected
     ? isSpell
-      ? candidateSpellSchema.safeParse(selected.parsedData)
-      : candidateMagicItemSchema.safeParse(selected.parsedData)
+      ? candidateSpellSchema.safeParse(selected.reviewedData ?? selected.parsedData)
+      : candidateMagicItemSchema.safeParse(selected.reviewedData ?? selected.parsedData)
     : null;
   const data = parsed?.success ? parsed.data : null;
   const counts = {
@@ -237,10 +288,29 @@ export async function ContentCandidateReview({
     failed: candidates.filter((item) => item.status === "FAILED").length,
     imported: candidates.filter((item) => item.status === "IMPORTED").length,
   };
-  const bulk = candidates.filter(
-    (item) => item.status === "PARSED" && item.confidenceLevel === "HIGH" && !item.duplicate,
+  const bulk = candidates.filter((item) =>
+    isBulkImportable({
+      confidenceLevel: item.confidenceLevel,
+      status: item.status,
+      hasDuplicate:
+        "duplicateSpellId" in item
+          ? Boolean(item.duplicateSpellId)
+          : Boolean(item.duplicateMagicItemId),
+      validation: validationFromPersisted(
+        item.validationIssues,
+        item.validationErrors,
+        item.warnings,
+      ),
+    }),
   ).length;
   const contentType = isSpell ? "SPELLS" : "MAGIC_ITEMS";
+  const selectedValidation = selected
+    ? validationFromPersisted(
+        selected.validationIssues,
+        selected.validationErrors,
+        selected.warnings,
+      )
+    : { valid: false, issues: [] };
   return (
     <>
       <PageHeader
@@ -279,11 +349,12 @@ export async function ContentCandidateReview({
           </form>
         ) : null}
       </div>
+      <ReviewQueueFilters jobId={jobId} active={filter} />
       <nav className="candidate-strip" aria-label="Import candidates">
-        {candidates.map((candidate, index) => (
+        {visibleCandidates.map((candidate, index) => (
           <Link
             className={`candidate-chip${candidate.id === selected?.id ? " active" : ""}`}
-            href={`/compendium/import/jobs/${jobId}/review?candidate=${candidate.id}`}
+            href={`/compendium/import/jobs/${jobId}/review?candidate=${candidate.id}&filter=${filter}`}
             key={candidate.id}
           >
             <strong>{index + 1}</strong>
@@ -324,6 +395,8 @@ export async function ContentCandidateReview({
                 <iframe
                   className="source-frame"
                   src={`/api/source-documents/${base.sourceDocument.id}#page=${selected.sourcePageStart}`}
+                  name={`source-viewer-${selected.id}`}
+                  loading="lazy"
                   title={`Source page ${selected.sourcePageStart}`}
                 />
                 <Link
@@ -355,9 +428,12 @@ export async function ContentCandidateReview({
               </span>
             </div>
             <ReviewDiagnostics
+              validationIssues={selected.validationIssues}
               validationErrors={selected.validationErrors}
               warnings={selected.warnings}
               fieldConfidence={selected.fieldConfidence}
+              sourceDocumentId={base.sourceDocument.id}
+              sourceTarget={`source-viewer-${selected.id}`}
             />
             <form action={approveContentCandidateAction.bind(null, selected.id)}>
               <input type="hidden" name="contentType" value={contentType} />
@@ -371,8 +447,20 @@ export async function ContentCandidateReview({
                 <div className="duplicate-panel">
                   <h3>Possible duplicate</h3>
                   <p>
-                    Existing: <strong>{selected.duplicate.name}</strong> · Candidate:{" "}
-                    {base.sourceDocument.sourceBook?.title}
+                    Existing: <strong>{selected.duplicate.name}</strong> ·{" "}
+                    {selected.duplicate.sourceReference || selected.duplicate.sourceType} ·{" "}
+                    {selected.duplicate.ruleset} ·{" "}
+                    {"level" in selected.duplicate
+                      ? `level ${selected.duplicate.level} · ${selected.duplicate.school}`
+                      : `${selected.duplicate.category} · ${selected.duplicate.rarity}`}
+                  </p>
+                  <p>
+                    Candidate: <strong>{data.name}</strong> ·{" "}
+                    {base.sourceDocument.sourceBook?.title} ·{" "}
+                    {base.sourceDocument.sourceBook?.ruleset} ·{" "}
+                    {isSpell
+                      ? `level ${(data as CandidateSpellData).level ?? "?"} · ${(data as CandidateSpellData).school ?? "?"}`
+                      : `${(data as CandidateMagicItemData).category} · ${(data as CandidateMagicItemData).rarity}`}
                   </p>
                   <label>
                     <input type="radio" name="duplicateResolution" value="ADD_SOURCE" required />{" "}
@@ -393,7 +481,23 @@ export async function ContentCandidateReview({
                 <input type="hidden" name="duplicateResolution" value="KEEP_SEPARATE" />
               )}
               <div className="form-actions">
-                <button className="button button-primary" type="submit">
+                <button
+                  className="button"
+                  type="submit"
+                  formAction={saveCandidateReviewAction.bind(null, selected.id)}
+                >
+                  Save changes
+                </button>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={!selectedValidation.valid}
+                  title={
+                    selectedValidation.valid
+                      ? "Approve and import"
+                      : "Save corrections and resolve validation errors first"
+                  }
+                >
                   <Check size={14} /> Approve and import
                 </button>
               </div>

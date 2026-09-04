@@ -36,6 +36,7 @@ export function candidateClassFromFormData(
       name: text(formData, `feature.${index}.name`, feature.name),
       level: Number(text(formData, `feature.${index}.level`, String(feature.level ?? ""))) || null,
       description: text(formData, `feature.${index}.description`, feature.description),
+      excluded: formData.get(`feature.${index}.excluded`) === "on",
     }));
     return candidateClassSchema.parse({
       ...fallback,
@@ -71,7 +72,19 @@ export function candidateClassFromFormData(
     name: text(formData, `feature.${index}.name`, feature.name),
     level: Number(text(formData, `feature.${index}.level`, String(feature.level ?? ""))) || null,
     description: text(formData, `feature.${index}.description`, feature.description),
+    excluded: formData.get(`feature.${index}.excluded`) === "on",
   }));
+  const subclasses = json(formData, "subclassesJson", fallback.subclasses).map(
+    (subclass, subclassIndex) => ({
+      ...subclass,
+      excluded: formData.get(`subclass.${subclassIndex}.excluded`) === "on",
+      features: subclass.features.map((feature, featureIndex) => ({
+        ...feature,
+        excluded:
+          formData.get(`subclass.${subclassIndex}.feature.${featureIndex}.excluded`) === "on",
+      })),
+    }),
+  );
   return candidateClassSchema.parse({
     ...fallback,
     name: text(formData, "name", fallback.name),
@@ -94,7 +107,7 @@ export function candidateClassFromFormData(
     ),
     progression,
     features,
-    subclasses: json(formData, "subclassesJson", fallback.subclasses),
+    subclasses,
   });
 }
 

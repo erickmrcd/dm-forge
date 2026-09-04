@@ -14,8 +14,16 @@ import {
   importHighConfidenceBackgroundAction,
   importHighConfidenceSpeciesAction,
   rejectContentCandidateAction,
+  saveCandidateReviewAction,
 } from "./actions";
 import { ReviewDiagnostics } from "./review-diagnostics";
+import { isBulkImportable, validationFromPersisted } from "@/features/pdf-import/validation";
+import {
+  matchesReviewFilter,
+  normalizedReviewFilter,
+  ReviewQueueFilters,
+  reviewPriority,
+} from "./review-queue-filters";
 
 const pending = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 const json = (value: unknown) => JSON.stringify(value, null, 2);
@@ -260,38 +268,78 @@ export async function SpeciesBackgroundReview({
   query,
 }: {
   jobId: string;
-  query: { candidate?: string; error?: string; notice?: string };
+  query: { candidate?: string; error?: string; notice?: string; filter?: string };
 }) {
   const job = await prisma.importJob.findUnique({
     where: { id: jobId },
-    include: {
-      sourceDocument: { include: { sourceBook: true } },
-      speciesCandidates: {
-        include: {
-          duplicateSpecies: true,
-          duplicateVariant: true,
-          importedSpecies: true,
-          importedVariant: true,
-        },
-        orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
-      },
-      backgroundCandidates: {
-        include: { duplicateBackground: true, importedBackground: true },
-        orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
-      },
-    },
+    include: { sourceDocument: { include: { sourceBook: true } } },
   });
   if (!job || (job.type !== "SPECIES_PDF" && job.type !== "BACKGROUND_PDF")) notFound();
   const isSpecies = job.type === "SPECIES_PDF";
-  const candidates = isSpecies ? job.speciesCandidates : job.backgroundCandidates;
-  const selected =
-    candidates.find((candidate) => candidate.id === query.candidate) ??
-    candidates.find((candidate) => pending.has(candidate.status)) ??
-    candidates[0];
+  const candidates = isSpecies
+    ? await prisma.speciesImportCandidate.findMany({
+        where: { importJobId: job.id },
+        select: {
+          id: true,
+          sourcePageStart: true,
+          sourcePageEnd: true,
+          status: true,
+          confidenceLevel: true,
+          validationIssues: true,
+          validationErrors: true,
+          warnings: true,
+          duplicateSpeciesId: true,
+          duplicateVariantId: true,
+        },
+        orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
+      })
+    : await prisma.backgroundImportCandidate.findMany({
+        where: { importJobId: job.id },
+        select: {
+          id: true,
+          sourcePageStart: true,
+          sourcePageEnd: true,
+          status: true,
+          confidenceLevel: true,
+          validationIssues: true,
+          validationErrors: true,
+          warnings: true,
+          duplicateBackgroundId: true,
+        },
+        orderBy: [{ sourcePageStart: "asc" }, { createdAt: "asc" }],
+      });
+  const filter = normalizedReviewFilter(query.filter);
+  const visibleCandidates = candidates
+    .filter((candidate) => matchesReviewFilter(candidate, filter))
+    .sort(
+      (left, right) =>
+        reviewPriority(left) - reviewPriority(right) ||
+        left.sourcePageStart - right.sourcePageStart,
+    );
+  const selectedSummary =
+    visibleCandidates.find((candidate) => candidate.id === query.candidate) ??
+    visibleCandidates.find((candidate) => pending.has(candidate.status)) ??
+    visibleCandidates[0];
+  const selected = selectedSummary
+    ? isSpecies
+      ? await prisma.speciesImportCandidate.findUnique({
+          where: { id: selectedSummary.id },
+          include: {
+            duplicateSpecies: true,
+            duplicateVariant: true,
+            importedSpecies: true,
+            importedVariant: true,
+          },
+        })
+      : await prisma.backgroundImportCandidate.findUnique({
+          where: { id: selectedSummary.id },
+          include: { duplicateBackground: true, importedBackground: true },
+        })
+    : null;
   const parsed = selected
     ? isSpecies
-      ? candidateSpeciesSchema.safeParse(selected.parsedData)
-      : candidateBackgroundSchema.safeParse(selected.parsedData)
+      ? candidateSpeciesSchema.safeParse(selected.reviewedData ?? selected.parsedData)
+      : candidateBackgroundSchema.safeParse(selected.reviewedData ?? selected.parsedData)
     : null;
   const data = parsed?.success ? parsed.data : null;
   const duplicate = selected
@@ -312,12 +360,28 @@ export async function SpeciesBackgroundReview({
     selected && "matchedParentSpeciesId" in selected
       ? (selected.matchedParentSpeciesId ?? undefined)
       : undefined;
-  const bulkEligible = candidates.filter((candidate) => {
-    if (candidate.status !== "PARSED" || candidate.confidenceLevel !== "HIGH") return false;
-    if ("duplicateSpeciesId" in candidate)
-      return !candidate.duplicateSpeciesId && !candidate.duplicateVariantId;
-    return !candidate.duplicateBackgroundId;
-  }).length;
+  const bulkEligible = candidates.filter((candidate) =>
+    isBulkImportable({
+      confidenceLevel: candidate.confidenceLevel,
+      status: candidate.status,
+      hasDuplicate:
+        "duplicateSpeciesId" in candidate
+          ? Boolean(candidate.duplicateSpeciesId || candidate.duplicateVariantId)
+          : Boolean(candidate.duplicateBackgroundId),
+      validation: validationFromPersisted(
+        candidate.validationIssues,
+        candidate.validationErrors,
+        candidate.warnings,
+      ),
+    }),
+  ).length;
+  const selectedValidation = selected
+    ? validationFromPersisted(
+        selected.validationIssues,
+        selected.validationErrors,
+        selected.warnings,
+      )
+    : { valid: false, issues: [] };
   const counts = {
     detected: candidates.length,
     high: candidates.filter((candidate) => candidate.confidenceLevel === "HIGH").length,
@@ -365,12 +429,13 @@ export async function SpeciesBackgroundReview({
           </form>
         ) : null}
       </div>
-      {candidates.length ? (
+      <ReviewQueueFilters jobId={job.id} active={filter} />
+      {visibleCandidates.length ? (
         <nav className="candidate-strip" aria-label="Import candidates">
-          {candidates.map((candidate, index) => (
+          {visibleCandidates.map((candidate, index) => (
             <Link
               className={`candidate-chip${candidate.id === selected?.id ? " active" : ""}`}
-              href={`/compendium/import/jobs/${job.id}/review?candidate=${candidate.id}`}
+              href={`/compendium/import/jobs/${job.id}/review?candidate=${candidate.id}&filter=${filter}`}
               key={candidate.id}
             >
               <strong>{index + 1}</strong>
@@ -406,6 +471,8 @@ export async function SpeciesBackgroundReview({
                 <iframe
                   className="source-frame"
                   src={`/api/source-documents/${job.sourceDocument.id}#page=${selected.sourcePageStart}`}
+                  name={`source-viewer-${selected.id}`}
+                  loading="lazy"
                   title="Candidate source"
                 />
                 <Link
@@ -438,9 +505,12 @@ export async function SpeciesBackgroundReview({
               <span className="badge">{job.sourceDocument.sourceBook?.title}</span>
             </div>
             <ReviewDiagnostics
+              validationIssues={selected.validationIssues}
               validationErrors={selected.validationErrors}
               warnings={selected.warnings}
               fieldConfidence={selected.fieldConfidence}
+              sourceDocumentId={job.sourceDocument.id}
+              sourceTarget={`source-viewer-${selected.id}`}
             />
             <form action={approveContentCandidateAction.bind(null, selected.id)}>
               <input
@@ -462,7 +532,17 @@ export async function SpeciesBackgroundReview({
                 <fieldset className="duplicate-card">
                   <legend>Possible existing entry</legend>
                   <p>
-                    <strong>{duplicate.name}</strong>
+                    Existing: <strong>{duplicate.name}</strong> ·{" "}
+                    {duplicate.sourceReference || duplicate.sourceType} · {duplicate.ruleset} ·{" "}
+                    {"variantType" in duplicate
+                      ? duplicate.variantType
+                      : "size" in duplicate
+                        ? `${duplicate.size ?? "unknown size"} · ${duplicate.speed ?? "speed not set"}`
+                        : `${duplicate.skillProficiencies.length} skill proficiencies`}
+                  </p>
+                  <p>
+                    Candidate source: {job.sourceDocument.sourceBook?.title} ·{" "}
+                    {job.sourceDocument.sourceBook?.ruleset}
                   </p>
                   <select className="input" name="duplicateResolution" defaultValue="" required>
                     <option value="" disabled>
@@ -479,9 +559,27 @@ export async function SpeciesBackgroundReview({
               )}
               <div className="form-actions">
                 {pending.has(selected.status) ? (
-                  <button className="button button-primary" type="submit">
-                    <Check size={14} /> Approve and import
-                  </button>
+                  <>
+                    <button
+                      className="button"
+                      type="submit"
+                      formAction={saveCandidateReviewAction.bind(null, selected.id)}
+                    >
+                      Save changes
+                    </button>
+                    <button
+                      className="button button-primary"
+                      type="submit"
+                      disabled={!selectedValidation.valid}
+                      title={
+                        selectedValidation.valid
+                          ? "Approve and import"
+                          : "Save corrections and resolve validation errors first"
+                      }
+                    >
+                      <Check size={14} /> Approve and import
+                    </button>
+                  </>
                 ) : (
                   <span className="muted small">Candidate resolved.</span>
                 )}

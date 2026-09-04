@@ -8,6 +8,13 @@ import {
   type CandidateBackgroundData,
   type CandidateSpeciesData,
 } from "./schemas";
+import {
+  assertCanApprove,
+  isBulkImportable,
+  legacyIssueBuckets,
+  validateBackgroundCandidateData,
+  validateSpeciesCandidateData,
+} from "./validation";
 
 type DatabaseClient = PrismaClient;
 type SpeciesPayload = Extract<CandidateSpeciesData, { candidateKind: "SPECIES" }>;
@@ -79,21 +86,6 @@ async function refreshJob(
   });
 }
 
-function validateSpecies(data: CandidateSpeciesData) {
-  const errors: string[] = [];
-  const traits =
-    data.candidateKind === "SPECIES"
-      ? [...data.traits, ...data.variants.flatMap((variant) => variant.traits)]
-      : data.variant.traits;
-  const name = data.candidateKind === "SPECIES" ? data.name : data.variant.name;
-  if (!name.trim()) errors.push("Species or Variant name is required.");
-  for (const trait of traits) {
-    if (!trait.name.trim() || !trait.description.trim())
-      errors.push("Every trait needs a name and description.");
-  }
-  return errors;
-}
-
 async function createVariant(
   transaction: Prisma.TransactionClient,
   input: VariantPayload,
@@ -118,9 +110,10 @@ async function createVariant(
       ruleset: book.ruleset,
     },
   });
-  if (input.traits.length)
+  const includedTraits = input.traits.filter((trait) => !trait.excluded);
+  if (includedTraits.length)
     await transaction.speciesVariantTrait.createMany({
-      data: input.traits.map((trait, index) => ({
+      data: includedTraits.map((trait, index) => ({
         speciesVariantId: variant.id,
         name: trait.name,
         description: trait.description,
@@ -148,7 +141,7 @@ export async function importSpeciesCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateSpeciesData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
   selectedParentSpeciesId?: string,
 ) {
   return client.$transaction(async (transaction) => {
@@ -164,6 +157,8 @@ export async function importSpeciesCandidate(
     if (!candidate) throw new Error("Species import candidate not found.");
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status))
       throw new Error("This candidate has already been resolved.");
+    if ((candidate.duplicateSpeciesId || candidate.duplicateVariantId) && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
     if (resolution === "SKIP") {
       await transaction.speciesImportCandidate.update({
         where: { id: candidate.id },
@@ -174,9 +169,23 @@ export async function importSpeciesCandidate(
     }
     const book = candidate.importJob.sourceDocument.sourceBook;
     if (!book) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateSpeciesSchema.parse(candidate.parsedData);
-    const errors = validateSpecies(data);
-    if (errors.length) throw new Error(errors.join(" "));
+    const data =
+      parsedData ?? candidateSpeciesSchema.parse(candidate.reviewedData ?? candidate.parsedData);
+    const validation = validateSpeciesCandidateData(data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateSpeciesId || candidate.duplicateVariantId),
+      parentEntityResolved:
+        data.candidateKind === "SPECIES" ||
+        Boolean(selectedParentSpeciesId || candidate.matchedParentSpeciesId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
     const documentId = candidate.importJob.sourceDocument.id;
     const method = importMethod(candidate.extractionMethod);
     let importedSpeciesId: string | undefined;
@@ -224,9 +233,10 @@ export async function importSpeciesCandidate(
             sourceReference: sourceReference(book.title, input.pageStart, input.pageEnd),
           },
         });
-        if (input.traits.length)
+        const includedTraits = input.traits.filter((trait) => !trait.excluded);
+        if (includedTraits.length)
           await transaction.speciesVariantTrait.createMany({
-            data: input.traits.map((trait, index) => ({
+            data: includedTraits.map((trait, index) => ({
               speciesVariantId: importedVariantId!,
               name: trait.name,
               description: trait.description,
@@ -310,9 +320,10 @@ export async function importSpeciesCandidate(
           })
         ).id;
       }
-      if (data.traits.length)
+      const includedTraits = data.traits.filter((trait) => !trait.excluded);
+      if (includedTraits.length)
         await transaction.speciesTrait.createMany({
-          data: data.traits.map((trait, index) => ({
+          data: includedTraits.map((trait, index) => ({
             speciesId: importedSpeciesId!,
             name: trait.name,
             description: trait.description,
@@ -333,14 +344,17 @@ export async function importSpeciesCandidate(
           importMethod: method,
         },
       });
-      for (const variant of data.variants)
+      for (const variant of data.variants.filter((item) => !item.excluded))
         await createVariant(transaction, variant, importedSpeciesId, book, documentId, method);
     }
     await transaction.speciesImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: [],
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedSpeciesId,
         importedVariantId,
@@ -351,23 +365,11 @@ export async function importSpeciesCandidate(
   });
 }
 
-function validateBackground(data: CandidateBackgroundData) {
-  const errors: string[] = [];
-  if (!data.name.trim()) errors.push("Background name is required.");
-  for (const feature of data.features)
-    if (!feature.name.trim() || !feature.description.trim())
-      errors.push("Every Background feature needs a name and description.");
-  for (const table of data.characteristicTables)
-    if (!table.title.trim() || table.entries.some((entry) => !entry.text.trim()))
-      errors.push("Characteristic tables need a title and non-empty entries.");
-  return errors;
-}
-
 export async function importBackgroundCandidate(
   client: DatabaseClient,
   candidateId: string,
   parsedData?: CandidateBackgroundData,
-  resolution: DuplicateResolution = "KEEP_SEPARATE",
+  resolution?: DuplicateResolution,
 ) {
   return client.$transaction(async (transaction) => {
     const candidate = await transaction.backgroundImportCandidate.findUnique({
@@ -380,6 +382,8 @@ export async function importBackgroundCandidate(
     if (!candidate) throw new Error("Background import candidate not found.");
     if (["IMPORTED", "REJECTED", "FAILED"].includes(candidate.status))
       throw new Error("This candidate has already been resolved.");
+    if (candidate.duplicateBackgroundId && !resolution)
+      throw new Error("Choose how to resolve the possible duplicate.");
     if (resolution === "SKIP") {
       await transaction.backgroundImportCandidate.update({
         where: { id: candidate.id },
@@ -390,9 +394,20 @@ export async function importBackgroundCandidate(
     }
     const book = candidate.importJob.sourceDocument.sourceBook;
     if (!book) throw new Error("The candidate source book no longer exists.");
-    const data = parsedData ?? candidateBackgroundSchema.parse(candidate.parsedData);
-    const errors = validateBackground(data);
-    if (errors.length) throw new Error(errors.join(" "));
+    const data =
+      parsedData ?? candidateBackgroundSchema.parse(candidate.reviewedData ?? candidate.parsedData);
+    const validation = validateBackgroundCandidateData(data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: candidate.importJob.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: candidate.importJob.sourceDocument.pageCount,
+      duplicate: Boolean(candidate.duplicateBackgroundId),
+    });
+    assertCanApprove(validation);
+    const legacy = legacyIssueBuckets(validation);
     const documentId = candidate.importJob.sourceDocument.id;
     const method = importMethod(candidate.extractionMethod);
     const attach = async (backgroundId: string) => {
@@ -463,9 +478,10 @@ export async function importBackgroundCandidate(
           })
         ).id;
       }
-      if (data.features.length)
+      const includedFeatures = data.features.filter((feature) => !feature.excluded);
+      if (includedFeatures.length)
         await transaction.backgroundFeature.createMany({
-          data: data.features.map((feature, index) => ({
+          data: includedFeatures.map((feature, index) => ({
             backgroundId: entityId,
             name: feature.name,
             description: feature.description,
@@ -491,8 +507,11 @@ export async function importBackgroundCandidate(
     await transaction.backgroundImportCandidate.update({
       where: { id: candidate.id },
       data: {
-        parsedData: data as Prisma.InputJsonValue,
-        validationErrors: [],
+        reviewedData: data as Prisma.InputJsonValue,
+        validationIssues: validation.issues as Prisma.InputJsonValue,
+        validatedAt: new Date(),
+        validationErrors: legacy.validationErrors as Prisma.InputJsonValue,
+        warnings: legacy.warnings as Prisma.InputJsonValue,
         status: "IMPORTED",
         importedBackgroundId: entityId,
       },
@@ -503,6 +522,12 @@ export async function importBackgroundCandidate(
 }
 
 export async function importHighConfidenceSpecies(client: DatabaseClient, jobId: string) {
+  const job = await client.importJob.findUnique({
+    where: { id: jobId },
+    include: { sourceDocument: { include: { sourceBook: true } } },
+  });
+  const book = job?.sourceDocument.sourceBook;
+  if (!job || !book) return 0;
   const candidates = await client.speciesImportCandidate.findMany({
     where: {
       importJobId: jobId,
@@ -515,9 +540,29 @@ export async function importHighConfidenceSpecies(client: DatabaseClient, jobId:
   });
   let imported = 0;
   for (const candidate of candidates) {
-    const parsed = candidateSpeciesSchema.safeParse(candidate.parsedData);
-    if (!parsed.success || validateSpecies(parsed.data).length) continue;
+    const parsed = candidateSpeciesSchema.safeParse(candidate.reviewedData ?? candidate.parsedData);
+    if (!parsed.success) continue;
     if (parsed.data.candidateKind === "VARIANT" && !candidate.matchedParentSpeciesId) continue;
+    const validation = validateSpeciesCandidateData(parsed.data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: job.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: job.sourceDocument.pageCount,
+      parentEntityResolved:
+        parsed.data.candidateKind === "SPECIES" || Boolean(candidate.matchedParentSpeciesId),
+    });
+    if (
+      !isBulkImportable({
+        confidenceLevel: candidate.confidenceLevel,
+        status: candidate.status,
+        hasDuplicate: Boolean(candidate.duplicateSpeciesId || candidate.duplicateVariantId),
+        validation,
+      })
+    )
+      continue;
     await importSpeciesCandidate(client, candidate.id, parsed.data);
     imported += 1;
   }
@@ -525,6 +570,12 @@ export async function importHighConfidenceSpecies(client: DatabaseClient, jobId:
 }
 
 export async function importHighConfidenceBackgrounds(client: DatabaseClient, jobId: string) {
+  const job = await client.importJob.findUnique({
+    where: { id: jobId },
+    include: { sourceDocument: { include: { sourceBook: true } } },
+  });
+  const book = job?.sourceDocument.sourceBook;
+  if (!job || !book) return 0;
   const candidates = await client.backgroundImportCandidate.findMany({
     where: {
       importJobId: jobId,
@@ -536,8 +587,28 @@ export async function importHighConfidenceBackgrounds(client: DatabaseClient, jo
   });
   let imported = 0;
   for (const candidate of candidates) {
-    const parsed = candidateBackgroundSchema.safeParse(candidate.parsedData);
-    if (!parsed.success || validateBackground(parsed.data).length) continue;
+    const parsed = candidateBackgroundSchema.safeParse(
+      candidate.reviewedData ?? candidate.parsedData,
+    );
+    if (!parsed.success) continue;
+    const validation = validateBackgroundCandidateData(parsed.data, {
+      ruleset: book.ruleset,
+      privateImport: true,
+      sourceBookId: book.id,
+      sourceDocumentId: job.sourceDocument.id,
+      sourcePageStart: candidate.sourcePageStart,
+      sourcePageEnd: candidate.sourcePageEnd,
+      sourcePageCount: job.sourceDocument.pageCount,
+    });
+    if (
+      !isBulkImportable({
+        confidenceLevel: candidate.confidenceLevel,
+        status: candidate.status,
+        hasDuplicate: Boolean(candidate.duplicateBackgroundId),
+        validation,
+      })
+    )
+      continue;
     await importBackgroundCandidate(client, candidate.id, parsed.data);
     imported += 1;
   }

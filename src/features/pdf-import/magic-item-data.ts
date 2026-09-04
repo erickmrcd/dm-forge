@@ -2,6 +2,7 @@ import type { Prisma } from "../../generated/prisma/client";
 import { candidateMagicItemSchema, type CandidateMagicItemData } from "./schemas";
 import type { CandidateIssue } from "./monster-data";
 import { normalizedMonsterName } from "./monster-data";
+import { validateMagicItemCandidateData } from "./validation";
 
 export function candidateMagicItemFromFormData(
   formData: FormData,
@@ -23,43 +24,14 @@ export function candidateMagicItemFromFormData(
 }
 
 export function validateMagicItemCandidate(data: CandidateMagicItemData): CandidateIssue[] {
-  const issues: CandidateIssue[] = [];
-  if (!data.name)
-    issues.push({
-      severity: "INVALID",
-      field: "name",
-      code: "REQUIRED",
-      message: "Magic item name is required.",
-    });
-  if (!data.description)
-    issues.push({
-      severity: "INVALID",
-      field: "description",
-      code: "REQUIRED",
-      message: "Description is required.",
-    });
-  if (data.category === "OTHER")
-    issues.push({
-      severity: "WARNING",
-      field: "category",
-      code: "GENERIC_CATEGORY",
-      message: "The category should be reviewed.",
-    });
-  if (data.rarity === "UNKNOWN")
-    issues.push({
-      severity: "WARNING",
-      field: "rarity",
-      code: "UNKNOWN_RARITY",
-      message: "The rarity should be reviewed.",
-    });
-  return issues;
+  return validateMagicItemCandidateData(data).issues;
 }
 
 export function importableMagicItemData(
   data: CandidateMagicItemData,
   sourceReference: string,
 ): Prisma.MagicItemUncheckedCreateInput {
-  const errors = validateMagicItemCandidate(data).filter((issue) => issue.severity === "INVALID");
+  const errors = validateMagicItemCandidate(data).filter((issue) => issue.severity === "ERROR");
   if (errors.length) throw new Error(errors.map((issue) => issue.message).join(" "));
   return {
     slug: "",
