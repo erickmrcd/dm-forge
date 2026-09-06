@@ -1,247 +1,139 @@
-# Guía de desarrollo
+﻿# Guía de desarrollo
 
-## Entorno compatible
+Para maintainer/developer. El usuario de un portable debe seguir [uso](uso.md). Se conserva esta guía canónica sin duplicarla en `development.md`.
 
-La aplicación se desarrolla como monolito Next.js con PostgreSQL. El empaquetado tiene requisitos más estrictos y se documenta aparte en [distribution.md](distribution.md).
+## Requisitos: development vs distribution
 
-| Componente | Desarrollo                                                    | Evidencia del repositorio                                                      |
-| ---------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Node.js    | `>=22.12`; 24 LTS recomendado                                 | `package.json`                                                                 |
-| pnpm       | 10.34.5                                                       | `packageManager` en `package.json`                                             |
-| PostgreSQL | 17                                                            | imagen `postgres:17-alpine` en `docker-compose.yml`                            |
-| Docker     | Desktop o Engine con Compose v2                               | `docker compose` en los procedimientos existentes                              |
-| Python     | 3.11 o posterior para PDF                                     | `docs/pdf-import.md`; paquetes acotados en `tools/pdf_import/requirements.txt` |
-| Tesseract  | 5 con `eng`, `spa`, `osd`                                     | comprobación del worker y `.env.example`                                       |
-| .NET       | no hace falta para la web; SDK 8.0.302 exacto para distribuir | `global.json` y `packaging/runtime-versions.json`                              |
+| Componente | Desarrollo                      | Empaquetado Windows x64                               |
+| ---------- | ------------------------------- | ----------------------------------------------------- |
+| Node       | >=22.12; validado con 24.20.0   | 24.20.0 incluido                                      |
+| pnpm       | 10.34.5                         | No necesario                                          |
+| PostgreSQL | 17 local o Docker Compose       | 17.11-1 privado incluido                              |
+| Python     | >=3.11, preferiblemente venv    | Worker PyInstaller incluido                           |
+| Tesseract  | 5 y eng/spa/osd                 | 5.4.0.20240606 y tres idiomas incluidos               |
+| Docker     | Sólo para PostgreSQL de Compose | No necesario                                          |
+| .NET       | No necesario para web           | Launcher autocontenido; construirlo exige SDK 8.0.302 |
+| Storage    | storage/private bajo checkout   | LocalAppData/DMForge/storage/private                  |
 
-El desarrollo es viable en Windows, macOS y Linux si Docker, Node, Python y Tesseract están disponibles. El artefacto portable sólo se construye para Windows x64.
+Las versiones exactas para **construir** el portable están en [distribución](distribution.md). El build exige Python 3.11.9; el desarrollo general acepta >=3.11.
 
-## Preparar el entorno en Windows
+## Quick start desde clon limpio
 
-Terminal: PowerShell 5.1 o 7. Directorio de trabajo: raíz del checkout, la carpeta que contiene `package.json`.
-
-1. Comprueba herramientas base:
-
-   ```powershell
-   node --version
-   corepack --version
-   docker compose version
-   python --version
-   tesseract --version
-   tesseract --list-langs
-   ```
-
-   Node debe ser 22.12 o posterior, Python 3.11 o posterior y Tesseract 5 debe listar `eng`, `spa` y `osd`. .NET no participa en este flujo.
-
-2. Activa el pnpm declarado por el proyecto y prepara variables:
-
-   ```powershell
-   corepack enable
-   corepack prepare pnpm@10.34.5 --activate
-   Copy-Item .env.example .env
-   ```
-
-   Se espera `pnpm --version` = `10.34.5` y un `.env` local ignorado por Git. Si la política de PowerShell bloquea `pnpm.ps1`, usa `pnpm.cmd` en lugar de `pnpm`; no hace falta cambiar la política global.
-
-3. Instala dependencias JavaScript y Python. El entorno virtual evita mezclar paquetes del sistema:
-
-   ```powershell
-   pnpm install --frozen-lockfile
-   python -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -r tools\pdf_import\requirements.txt
-   ```
-
-   Si usas el Python del entorno sin activarlo, cambia en `.env`:
-
-   ```dotenv
-   PDF_WORKER_PYTHON=".venv/Scripts/python.exe"
-   ```
-
-4. Arranca PostgreSQL y prepara el esquema y los datos opcionales:
-
-   ```powershell
-   docker compose up -d
-   docker compose ps
-   pnpm db:migrate
-   pnpm db:seed
-   pnpm srd:import
-   pnpm pdf:check
-   ```
-
-   `docker compose ps` debe mostrar PostgreSQL sano; la migración termina sin pendientes; el seed informa de una campaña ficticia; el importador SRD valida cuatro JSON y hace upsert; `pdf:check` termina en cero sólo si Python, Tesseract, idiomas y almacenamiento son válidos.
-
-`pnpm db:seed` elimina y recrea la muestra llamada `Boareskyr Chronicles` y los monstruos con procedencia `DM Forge sample`, pero no es el dueño del resto de datos. `pnpm srd:import` es idempotente y sólo gestiona registros SRD. No uses `pnpm db:reset` sobre una base que quieras conservar.
-
-## Preparar el entorno en macOS o Linux
-
-Terminal: Bash o compatible. Directorio de trabajo: raíz del checkout. Instala previamente Docker/Compose, Node, Python y Tesseract con los paquetes `eng`, `spa`, `osd` mediante el gestor del sistema.
-
-```bash
-corepack enable
-corepack prepare pnpm@10.34.5 --activate
-cp .env.example .env
-pnpm install --frozen-lockfile
-python3 -m venv .venv
-.venv/bin/python -m pip install -r tools/pdf_import/requirements.txt
-docker compose up -d
-docker compose ps
-pnpm db:migrate
-pnpm db:seed
-pnpm srd:import
-pnpm pdf:check
-```
-
-Si no activas el entorno virtual, usa `PDF_WORKER_PYTHON=".venv/bin/python"` en `.env`. El resultado esperado es el mismo que en Windows. Este procedimiento se ha contrastado con scripts y configuración, pero no se ejecutó en macOS/Linux durante esta revisión.
-
-## Configuración
-
-`.env.example` es la plantilla versionada. `.env` es privado y está ignorado por Git.
-
-| Variable                     | Valor inicial                                  | Uso                                              |
-| ---------------------------- | ---------------------------------------------- | ------------------------------------------------ |
-| `DATABASE_URL`               | PostgreSQL local `dmforge` en `localhost:5432` | Prisma y aplicación                              |
-| `PRIVATE_STORAGE_PATH`       | `storage/private`                              | PDF y artefactos de importación                  |
-| `MAX_PDF_UPLOAD_MB`          | `500`                                          | límite real recibido por streaming               |
-| `PDF_WORKER_PYTHON`          | `python`                                       | ejecutable del worker en desarrollo              |
-| `PDF_PAGE_TIMEOUT_SECONDS`   | `60`                                           | timeout por intento Tesseract                    |
-| `PDF_JOB_TIMEOUT_MINUTES`    | `120`                                          | timeout total y base del lock                    |
-| `PDF_IMPORT_MAX_CONCURRENCY` | `1`                                            | trabajos PDF pesados simultáneos                 |
-| `PDF_IMPORT_STALE_MINUTES`   | `5`                                            | heartbeat vencido antes de interrumpir           |
-| `PDF_IMPORT_DEBUG`           | `false`                                        | conserva imágenes/textos privados de diagnóstico |
-
-No actives `PDF_IMPORT_DEBUG` de forma habitual. Sus artefactos pueden contener páginas y texto privado y nunca deben entrar en Git.
-
-## Arrancar y detener
-
-En una terminal desde la raíz:
+Copia la URL Git real que facilite el propietario. Este bloque pide la URL, sin inventar un remoto público, y crea `dm-forge` en la carpeta actual. Omítelo si ya tienes checkout:
 
 ```powershell
+$dmForgeRemote = Read-Host 'URL Git de DM Forge'
+git clone $dmForgeRemote dm-forge
+Set-Location dm-forge
+```
+
+Todos los comandos siguientes parten de la raíz que contiene package.json. Comprueba `node --version`, `pnpm --version`, `python --version` y `tesseract --version`. Si Corepack está instalado, `corepack enable` y `corepack prepare pnpm@10.34.5 --activate` activan pnpm. Si PowerShell bloquea pnpm.ps1 usa `pnpm.cmd`, sin cambiar la política global.
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
+pnpm install --frozen-lockfile
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r tools\pdf_import\requirements.txt
+```
+
+Configura en `.env` `PDF_WORKER_PYTHON=".venv/Scripts/python.exe"`. Para que pdf:check/pdf:test usen el mismo Python, activa el venv o antepón su carpeta al PATH de esta terminal:
+
+```powershell
+$env:PATH = (Join-Path (Get-Location) '.venv\Scripts') + ';' + $env:PATH
+python --version
+tesseract --list-langs
+docker compose up -d postgres
+docker compose ps
+pnpm db:migrate
+pnpm db:generate
+pnpm pdf:check
 pnpm dev
 ```
 
-Next.js debe anunciar `http://localhost:3000`. Mantén esa terminal abierta. Para detener la web, pulsa `Ctrl+C`. Para detener PostgreSQL conservando datos:
+Docker Desktop/Engine debe estar iniciado; espera PostgreSQL healthy. Si utilizas PostgreSQL local 17 omite Compose y configura DATABASE_URL. Next anuncia normalmente http://localhost:3000. Los idiomas OCR deben incluir eng, spa y osd. `pdf:check` no carga `.env`: para rutas OCR/storage alternativas utiliza variables de la terminal, como explica [PDF](pdf-import.md).
 
-```powershell
-docker compose stop
-```
+Opcionalmente, `pnpm db:seed` recrea la muestra ficticia Boareskyr Chronicles/DM Forge sample; `pnpm srd:import` importa cuatro JSON SRD mediante upsert. Son independientes y no son backups.
 
-Para retirar contenedores y red conservando el volumen:
+En macOS/Linux el venv usa `.venv/bin/python`, activable con `source .venv/bin/activate`; los comandos pnpm son iguales. La validación de esta revisión se hace en Windows y no certifica otros sistemas.
 
-```powershell
-docker compose down
-```
-
-**No añadas `-v`** salvo que quieras eliminar la base de desarrollo. El mismo procedimiento y comandos se usan en Bash.
-
-## Comprobaciones habituales
-
-Todos los comandos se ejecutan desde la raíz. En Windows se muestran con sintaxis PowerShell; en Bash son iguales.
-
-| Comando                        | Qué hace                                | Resultado esperado                                                              |
-| ------------------------------ | --------------------------------------- | ------------------------------------------------------------------------------- |
-| `pnpm format:check`            | comprueba Prettier sin editar           | lista de archivos sin errores de formato                                        |
-| `pnpm lint`                    | ejecuta ESLint estricto                 | cero avisos y cero errores                                                      |
-| `pnpm test`                    | ejecuta Vitest, incluidas integraciones | todas pasan; PostgreSQL debe estar migrado                                      |
-| `pnpm pdf:test`                | ejecuta `unittest` del worker           | rutas nativa/OCR/layout/parser pasan; OCR puede omitir casos si falta Tesseract |
-| `pnpm pdf:check`               | valida el entorno PDF completo          | versiones, idiomas y escritura correctos                                        |
-| `pnpm build`                   | compila Next.js standalone              | `.next/standalone/server.js` y estáticos generados                              |
-| `docker compose logs postgres` | muestra el log de la base               | arranque sano o causa concreta del error                                        |
-| `pnpm db:studio`               | abre el inspector Prisma                | URL local de Studio; sólo para inspección/cambios conscientes                   |
-
-Las pruebas de integración escriben registros con nombres únicos y los limpian; aun así, usa la base de desarrollo. La prueba HTTP de subida genera temporalmente un PDF sintético de 256 MiB fuera de Git. No se exige ejecutar toda la batería para un cambio exclusivamente documental.
-
-## Mapa breve del código
+## Qué arranca cada comando
 
 ```text
-src/app/                  páginas, Route Handlers y Server Actions
-  actions.ts              mutaciones de campañas y creaciones
-  api/                    salud, apagado y subida PDF por streaming
-  compendium/import/      carga, trabajos y Review
-src/components/           sidebar, formularios y statblock compartidos
-src/features/             lógica agrupada por dominio
-  pdf-import/             almacenamiento, cola, candidatos e importación
-  compendium/             importador SRD y validación
-  search/                 búsqueda global
-src/domain/               helpers puros de monstruos
-src/lib/                  Prisma, paths de runtime, versión y formato
-prisma/schema.prisma      fuente de verdad del modelo persistente
-prisma/migrations/        cambios de esquema aplicables
-prisma/seed.ts            muestra ficticia
-data/srd-5.1/             fuente local del compendio redistribuible
-tools/pdf_import/         pipeline Python y sus pruebas
-launcher/                 propietario .NET del runtime empaquetado
-scripts/                  importación y build/check/smoke de distribución
-tests/                    pruebas TypeScript unitarias e integración
+docker compose up -d postgres → PostgreSQL externo a Next
+pnpm dev → Next App Router: UI, Server Actions y Route Handlers
+  upload → archivo privado completo + SourceDocument + ImportJob en DB
+  → Node detached con tsx (scripts/process-pdf-job.ts), bajo demanda
+  → cola local limitada → Python process.py → Tesseract si hace falta OCR
+  → JSON privado → candidatos → Review → importación transaccional
 ```
 
-Lee [architecture.md](architecture.md) antes de cruzar capas y [domain-model.md](domain-model.md) antes de cambiar persistencia. Para PDF, continúa con [pdf-import.md](pdf-import.md).
+`pnpm dev` no arranca PostgreSQL ni un servicio Python persistente. En portable la cola corre dentro del servidor y ejecuta el worker incluido. Ambos modos mantienen estado en PostgreSQL. Véanse [arquitectura](architecture.md) y [PDF](pdf-import.md).
 
-## Recorrido de un cambio pequeño
+Para detener Next pulsa Ctrl+C; un runner PDF detached puede continuar: cancela/espera desde la UI antes de parar DB. `docker compose stop` conserva datos. `docker compose down` conserva volumen sin `-v`. No detengas servicios ajenos.
 
-Ejemplo reproducible en Windows PowerShell; los comandos Git son iguales en Bash. Este procedimiento es una guía para una tarea futura: durante esta revisión documental no se han creado ramas, commits ni remotos.
+## Variables de entorno
 
-1. Parte de `devs` limpio y actualizado:
+`.env.example` es una plantilla sin secretos reales. Next y scripts TS con dotenv cargan `.env`; pdf:check/pdf:test ejecutan Python directamente y no lo cargan. Los paths se implementan en `src/lib/app-paths.ts`; el launcher pasa su propia configuración al servidor.
 
-   ```powershell
-   git switch devs
-   git status --short
-   git pull --ff-only
-   git switch -c feat/nombre-breve
-   ```
+| Variable                                       | Required       | Development default              | Packaged behavior                             | Description                                       |
+| ---------------------------------------------- | -------------- | -------------------------------- | --------------------------------------------- | ------------------------------------------------- |
+| DATABASE_URL                                   | Sí, aplicación | Plantilla localhost:5432/dmforge | Generada para DB privada                      | Conexión Prisma; no compartir valor real          |
+| PRIVATE_STORAGE_PATH                           | No             | storage/private                  | Launcher fija data root/storage/private       | PDF y JSON privados                               |
+| MAX_PDF_UPLOAD_MB                              | No             | 500                              | Mismo default, heredable                      | Límite de bytes recibidos por streaming           |
+| PDF_WORKER_PYTHON                              | No             | python                           | Ignorada para worker                          | Python de desarrollo                              |
+| PDF_PAGE_TIMEOUT_SECONDS                       | No             | 60                               | Mismo default                                 | Timeout por intento OCR, mínimo 5                 |
+| PDF_JOB_TIMEOUT_MINUTES                        | No             | 120                              | Mismo default                                 | Timeout global y referencia de lock               |
+| PDF_IMPORT_MAX_CONCURRENCY                     | No             | 1                                | Mismo default                                 | Trabajos pesados simultáneos                      |
+| PDF_IMPORT_STALE_MINUTES                       | No             | 5                                | Mismo default                                 | Heartbeat vencido antes de reconciliar            |
+| PDF_IMPORT_DEBUG                               | No             | false                            | Heredable                                     | Artifacts privados; no exclusivo de dev           |
+| DMFORGE_TESSERACT_EXE                          | No en dev      | Tesseract en PATH                | Launcher fija runtime/tesseract/tesseract.exe | Override real; TESSERACT_PATH no existe           |
+| TESSDATA_PREFIX                                | No en dev      | Resolución de Tesseract          | Launcher fija tessdata                        | Carpeta con eng/spa/osd.traineddata               |
+| DMFORGE_PACKAGED                               | Interna        | Ausente                          | 1                                             | Selección de modo; no activar para dev            |
+| DMFORGE_PORTABLE                               | No             | No cambia default de dev         | 1: user-data junto al EXE                     | Mantener consistente entre arranques              |
+| DMFORGE_APP_ROOT                               | Interna        | cwd                              | app del artifact                              | Raíz de aplicación                                |
+| DMFORGE_APP_DATA                               | Interna        | app root                         | Launcher pasa su data root                    | Para cambiar raíz del launcher se usa --data-root |
+| DMFORGE_RUNTIME                                | Interna        | app root/runtime                 | runtime del artifact                          | Binarios privados                                 |
+| DMFORGE_PDF_WORKER_EXE                         | Interna        | Derivada de runtime, no usada    | Launcher la fija                              | Worker empaquetado                                |
+| DMFORGE_SRD_DATA_PATH                          | No             | app root/data/srd-5.1            | app/data/srd-5.1                              | JSON del bootstrap                                |
+| DMFORGE_SHUTDOWN_TOKEN                         | Interna        | Ausente                          | Aleatorio en memoria                          | Apagado local; nunca copiar                       |
+| HOSTNAME, PORT                                 | Framework      | CLI de Next dev                  | 127.0.0.1 y puerto disponible guardado        | Bind standalone                                   |
+| NODE_ENV                                       | Framework      | development por Next             | production                                    | Modo web/Prisma                                   |
+| LOCALAPPDATA                                   | Sistema        | No cambia storage dev            | Base del data root normal                     | No redefinir para configurar desarrollo           |
+| DMFORGE_TESSERACT_SOURCE                       | Sólo build     | Sin definir                      | No usada en equipo final                      | Carpeta de Tesseract a copiar                     |
+| DMFORGE_VERSION                                | Sólo build     | Sin definir                      | Build asigna package.json                     | No sustituye versión de UI                        |
+| NEXT_TELEMETRY_DISABLED                        | No             | Framework                        | 1 en build/launcher                           | Telemetría Next                                   |
+| PRISMA_HIDE_UPDATE_MESSAGE, CHECKPOINT_DISABLE | Internas       | Sin definir                      | 1 por launcher                                | Avisos/checks de actualización CLI                |
 
-   Espera un estado limpio antes de crear la rama. Si hay cambios propios, consérvalos y resuélvelos antes; no uses `reset --hard`.
+No copies variables internas ni secretos de launcher a `.env` para simular un portable. La fuente de versión es package.json.
 
-2. Localiza el punto de cambio con búsqueda rápida:
+## Todos los scripts de package.json
 
-   ```powershell
-   rg "texto-o-símbolo" src tests docs
-   rg --files src\app src\features tests
-   ```
+| Categoría                  | Comando/script                     | Implementación y efecto                                               |
+| -------------------------- | ---------------------------------- | --------------------------------------------------------------------- |
+| Development                | pnpm dev                           | next dev                                                              |
+| Development                | pnpm build                         | next build; .next/standalone, no EXE                                  |
+| Testing                    | pnpm lint                          | eslint . --max-warnings=0                                             |
+| Testing                    | pnpm test                          | vitest run; unitarias e integración                                   |
+| Maintenance                | pnpm format                        | prettier --write .; modifica archivos, revisar alcance                |
+| Maintenance                | pnpm format:check                  | prettier --check .; sólo inspección                                   |
+| Database                   | pnpm db:generate                   | prisma generate                                                       |
+| Database                   | pnpm db:migrate                    | prisma migrate dev; sólo desarrollo                                   |
+| Database                   | pnpm db:seed                       | prisma db seed; muestra ficticia                                      |
+| Database                   | pnpm db:studio                     | prisma studio; inspector editable                                     |
+| Database                   | pnpm db:reset                      | prisma migrate reset; **destructivo**, véase [DB](database.md)        |
+| Import                     | pnpm srd:import                    | tsx scripts/import-srd.ts                                             |
+| PDF / OCR / diagnostics    | pnpm pdf:check                     | python tools/pdf_import/process.py --check                            |
+| PDF / OCR / testing        | pnpm pdf:test                      | python -m unittest discover -s tools/pdf_import/tests -p test_*.py -v |
+| Distribution               | pnpm dist:windows                  | scripts/dist-windows.ps1; recrea artifact                             |
+| Distribution / diagnostics | pnpm dist:check                    | scripts/dist-check.ps1                                                |
+| Distribution / diagnostics | pnpm runtime:check                 | scripts/runtime-check.ps1                                             |
+| Distribution / testing     | pnpm dist:smoke                    | scripts/dist-smoke.ps1; pruebas y reporte                             |
+| Database / lifecycle       | postinstall (pnpm run postinstall) | prisma generate; automático tras install                              |
 
-   Para una etiqueta/página empieza en `src/app`; para reglas compartidas en `src/features` o `src/domain`; para datos en `prisma`; para runtime en `launcher`/`scripts`.
+Los cuatro scripts PowerShell usan `powershell -NoProfile -ExecutionPolicy Bypass -File`. No hay pnpm start/release/migrate ni pnpm-workspace.yaml. El CLI Prisma de packaging se instala separadamente. Esta tarea no añade scripts.
 
-3. Modifica el mínimo necesario y añade o ajusta la prueba cercana. Si cambias persistencia, actualiza `prisma/schema.prisma` y crea una migración; no edites migraciones aplicadas sin una decisión explícita del proyecto.
+## Trabajar en un cambio
 
-4. Comprueba en proporción al cambio:
+UI: src/app y src/components. Dominio: src/features y src/domain. Paths/Prisma: src/lib. Persistencia: prisma. PDF: tools/pdf_import. Shell Windows: launcher. Packaging: scripts.
 
-   ```powershell
-   pnpm format:check
-   pnpm lint
-   pnpm test
-   pnpm build
-   git diff --check
-   ```
-
-   Para documentación basta normalmente Prettier, validación de enlaces/rutas y `git diff --check`. Para un cambio de dominio o UI ejecuta la prueba relevante, lint y build; las integraciones requieren Docker y migraciones.
-
-5. Revisa y prepara la integración en `devs`:
-
-   ```powershell
-   git status --short
-   git diff
-   git add <archivos-del-cambio>
-   git commit -m "tipo: resumen concreto"
-   git push --set-upstream origin feat/nombre-breve
-   ```
-
-   Abre una pull request con base `devs`. Describe motivo, alcance, comprobaciones ejecutadas y pendientes no comprobados. No mezcles cambios ajenos ni números de versión. La integración final se realiza tras revisión y CI/manual checks aplicables.
-
-## TODOs y mantenimiento
-
-La lista canónica está en [ROADMAP.md](../ROADMAP.md). No conviertas ideas en obligaciones: registra sólo una limitación reproducida, una deuda visible en código/configuración o un trabajo ya acordado en el roadmap.
-
-Cada entrada debe contener:
-
-- **Descripción:** resultado concreto que falta, sin prescribir una solución innecesaria.
-- **Motivo/evidencia:** comportamiento observado, archivo, mensaje o documento que lo confirma.
-- **Ubicación:** primer archivo, módulo o artefacto que orienta la investigación.
-- **Criterio de finalización:** prueba observable que permite cerrar la tarea.
-- **Estado:** pendiente, bloqueado con causa o completado con referencia.
-
-Al resolver una entrada, enlaza el cambio/prueba, actualiza la documentación que afirmaba la limitación y mueve el elemento a completado o al changelog. No borres evidencia histórica útil y no implementes otros TODOs por proximidad.
-
-## Evidencia de esta revisión
-
-Ejecutado en Windows PowerShell 5.1: `node --version` (24.19.0), `python --version` (3.12.3), `docker compose version` (v2.31.0) y `docker compose config --quiet` (configuración válida, con aviso de permisos sobre la configuración personal de Docker). Revisado sin ejecutar: todos los scripts `package.json`, setup, migraciones, seed, tests, arranque/parada y flujos.
-
-Bloqueos observados en esta máquina aislada: PowerShell impidió cargar `pnpm.ps1`; Corepack no pudo escribir en su caché de usuario; Tesseract no estaba instalado; `global.json` exigió .NET SDK 8.0.302 y sólo había 6.0.417/9.0.306. Por eso no se ejecutaron `pnpm`, la aplicación, las pruebas ni el build. Son bloqueos del entorno de revisión, no resultados fallidos del proyecto.
+Para schema sigue [DB](database.md); para regresión [testing](testing.md); para pendientes [mantenimiento](maintenance.md); para ramas/staging/commit/merge [Git](git-workflow.md). La evidencia de esta revisión queda en [verificación documental](documentation-validation.md). Comandos de reset, creación de migraciones, empaquetado y publicación se contrastan con código/ayuda sin ejecutarlos sobre datos reales ni producir release.

@@ -99,7 +99,7 @@ Class and feature relationships use restrictive deletion. Removing a class with 
 - `FeatImportCandidate` preserves the same audited lifecycle for descriptive feats.
 - `ClassSource`, `SubclassSource`, and `FeatSource` allow independent source books/documents and page ranges; feature records retain their own page provenance.
 
-A job owns candidates of its declared type. A candidate must exist before a PDF result can become a Monster, Spell, Magic Item, Class, Subclass, or Feat. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to a domain model.
+A job owns candidates of its declared type. A candidate must exist before a PDF result can become a Monster, Spell, Magic Item, Class, Subclass, Feat, Species, Variant, or Background. Approval, bulk import eligibility, duplicate resolution, and rejection operate on candidate status rather than writing OCR output directly to a domain model.
 
 ## Spells and magic items
 
@@ -128,3 +128,7 @@ A `Puzzle` belongs to an adventure and may be linked to many scenes. Its ordered
 ## Cascades
 
 Deleting a parent removes records it exclusively owns: Campaign → Adventure/Npc, Adventure → Chapter/Encounter/Puzzle, Chapter → Scene, Encounter → EncounterMonster, and Puzzle → PuzzleClue. Deleting a Monster sets NPC base references to null but is restricted while encounter participants reference it. Many-to-many scene link rows are removed without deleting their reusable records.
+
+## Maintainer navigation
+
+Compendium is a collection of domain models, not a `Compendium` database table. Species Variants share `SpeciesImportCandidate`; standalone subclasses share `ClassImportCandidate`. Candidates retain immutable `parsedData` and separate persisted `reviewedData`; validation is rerun on save and approval. For migrations and reset boundaries see [database](database.md); for private data ownership see [maintenance](maintenance.md).
