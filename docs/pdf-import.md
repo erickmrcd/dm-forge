@@ -1,6 +1,6 @@
 # Private compendium PDF import
 
-Version 0.2.1.1 provides a local, deterministic `PDF → MonsterImportCandidate → Monster` workflow hardened for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
+The current v0.3.x implementation provides a local, deterministic `PDF → typed candidate → reviewed domain entity` workflow hardened for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
 
 ## Architecture
 
@@ -35,6 +35,19 @@ Monster statblocks are parsed region-first. Six-column English (`STR DEX CON INT
 All adapters receive a parser-only normalized view. It canonicalizes Unicode minus/dashes, non-breaking spaces, soft hyphens, compatibility ligatures, and spacing inside dice tokens. A split word is rejoined only when adjacent lower-case text stays on the same page/region and the two lines meet the detected column edges. Stored page items, source fragments, and `rawText` retain the original extraction.
 
 ## Required local environment
+
+### Diagnostic context
+
+`pnpm pdf:check` runs `python tools/pdf_import/process.py --check` from the repository root. It uses Python on PATH, does not read `.env`, and does not select `PDF_WORKER_PYTHON`. Activate the venv or invoke `.\.venv\Scripts\python.exe tools/pdf_import/process.py --check` explicitly. To test a non-default development storage path and OCR installation, set their environment variables in that terminal. For the standard Windows installation (adjust paths if installed elsewhere):
+
+```powershell
+$env:DMFORGE_TESSERACT_EXE = 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+$env:TESSDATA_PREFIX = 'C:\Program Files\Tesseract-OCR\tessdata'
+$env:PRIVATE_STORAGE_PATH = Join-Path (Get-Location) 'storage\private'
+pnpm pdf:check
+```
+
+The implementation checks Python >=3.11, importability/version reporting for PyMuPDF and preprocessing dependencies, Tesseract availability/version, eng/spa/osd presence, and temporary-file creation in private storage. NumPy/pytesseract participate as dependencies but do not have independent report rows. It does not enforce an exact Tesseract build version, test PostgreSQL, inspect all storage permissions, process a PDF or certify parser accuracy. Exact packaged versions belong to the distribution build checks.
 
 The complete importer requires:
 
@@ -84,8 +97,8 @@ The default private layout is:
 storage/private/
 ├── documents/       uploaded PDFs with generated UUID filenames
 │   └── tmp/         in-progress UUID `.part` files
-├── imports/         per-job JSON, progress, errors, and worker logs
-│   └── <job>/debug/ optional development-only images/text/regions
+├── imports/         per-job result.json, progress.json and error.json
+│   └── <job>/debug/ optional private images/text/regions in either mode
 └── pages/           reserved private page artifacts
 ```
 
@@ -270,16 +283,27 @@ The integration suite invokes installed Tesseract against raster-only PDFs and c
 
 ## Configuration
 
-| Variable                     | Default           | Purpose                             |
-| ---------------------------- | ----------------- | ----------------------------------- |
-| `PRIVATE_STORAGE_PATH`       | `storage/private` | Contained document/job storage      |
-| `MAX_PDF_UPLOAD_MB`          | `500`             | Streaming upload size limit         |
-| `PDF_WORKER_PYTHON`          | `python`          | Python executable                   |
-| `PDF_PAGE_TIMEOUT_SECONDS`   | `60`              | Per-Tesseract-attempt timeout       |
-| `PDF_JOB_TIMEOUT_MINUTES`    | `120`             | Whole worker timeout                |
-| `PDF_IMPORT_MAX_CONCURRENCY` | `1`               | Maximum simultaneous heavy PDF jobs |
-| `PDF_IMPORT_STALE_MINUTES`   | `5`               | Heartbeat age before interruption   |
-| `PDF_IMPORT_DEBUG`           | `false`           | Retain private diagnostic artifacts |
+The canonical environment table, including packaged behavior, is in [development](desarrollo.md).
+
+## When PDF import does not work: parser debugging
+
+First separate HTTP upload failure, worker failure and a candidate legitimately requiring Review; follow [troubleshooting](troubleshooting.md). Use the selected content adapter and ruleset shown in Technical details. The diagram above illustrates Monsters; the same boundary persists Spell, MagicItem, Class/Subclass, Feat, Species/Variant and Background candidates through their corresponding models before domain import.
+
+Set `PDF_IMPORT_DEBUG=true` in `.env` for development and restart Next before creating a new job. Packaged mode can inherit the environment flag too; it is not technically restricted to development. Full Reprocess rebuilds extraction; reuse OCR reruns parsing from a prior reusable result, so it cannot repair missing original OCR words.
+
+Under private `imports/<job-id>/`, `result.json` retains page items and candidates, `progress.json` describes processing, and `error.json` is written on failure. Optional `debug/` includes `detected-regions.json`, `monster-regions.json` for Monsters, renders/preprocessed images and OCR evidence. The shared runner log is `<app-data>/logs/pdf-worker.log`; there is no per-job `worker.log`. Compare these locally with Review source fragments and immutable `parsedData`; user corrections persist in separate `reviewedData`.
+
+| Problem                              | Inspect locally                                                                         | Relevant implementation / next step                                                                                   |
+| ------------------------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Wrong name                           | Heading geometry relative to classification/AC/HP; source fragments                     | `monsters/name_detector.py`; distinguish lore headings from statblock headings                                        |
+| Missing statblock                    | Native word threshold, selected adapter, region relevance and anchors                   | `extraction/pdf_extractor.py`, `layout/reading_order.py`, adapter detector; retry full OCR only if extraction was bad |
+| Ability grid shifted                 | Six score/modifier columns, word x/y, Spanish labels and Unicode minus                  | `monsters/ability_grid.py`, `normalization.py`; do not fix geometry by inventing values                               |
+| Table row/cell missing               | Page-local column headers and word geometry versus progression/characteristic output    | `tables.py`, class/background parsers; check nearby sidebar contamination                                             |
+| Wrong continuation                   | Ordered source fragments, adjacent-page anchors, new entity heading                     | Adapter continuation/detector; uncertain joins should stay in Review                                                  |
+| OCR failure                          | Original vs preprocessed render, language, rotation/deskew, PSM attempts and confidence | `ocr/tesseract.py`, `ocr/preprocessing.py`; missing language/runtime first, then source quality                       |
+| Candidate validation blocks approval | Stable issue code/severity/path, reviewed value and ruleset                             | `tools/pdf_import/validation.py`, `src/features/pdf-import` validators; correct in Review, save and revalidate        |
+
+Confidence measures extraction evidence; a high-confidence value can still violate domain validation. An unresolved ERROR blocks approval; warnings are not instructions to silently rewrite source values. Translate confirmed bugs into wholly fictional regression fixtures using [testing](testing.md), not screenshots/text from private manuals. Turn debug off after diagnosis. Neither debug files nor normal result JSON containing private content may be committed or attached publicly.
 
 ## Remaining limitations
 
@@ -293,4 +317,4 @@ The integration suite invokes installed Tesseract against raster-only PDFs and c
 - PDF review uses the browser's inline viewer; there is no custom annotation layer.
 - Character building, level-up automation, arbitrary complex tables, and executable rules remain out of scope.
 
-For a failed or interrupted job, start with the UI message, then inspect `worker.log`, `error.json`, and—only when debug mode was explicitly enabled—the private debug directory. Never attach private artifacts to a public report without reviewing their content.
+For a failed or interrupted job, start with the UI message, then inspect the shared `logs/pdf-worker.log`, the private job `error.json`, and—only when debug mode was explicitly enabled—the private debug directory. Never attach private artifacts to a public report without reviewing their content.

@@ -4,6 +4,14 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ## [Unreleased]
 
+### Documentation
+
+- Added a maintainer documentation index, PostgreSQL/Prisma workflow, testing and smoke checklist, troubleshooting, maintenance and Git guides.
+- Updated development setup and the complete script/environment inventory, including direct Python diagnostic behavior and packaged overrides.
+- Expanded distribution internals and the manual release checklist for the future v0.4.0 packaging milestone.
+- Corrected outdated checkout, worker-log, reset/seed and startup-time descriptions; clarified private data ownership and backup limitations.
+- Recorded v0.3.6 as documentation pending manual review, without changing the application version or publishing a release.
+
 ### Fixed
 
 - Added a shared, ruleset-aware candidate validation contract with stable `INFO`, `WARNING`, and blocking `ERROR` diagnostics across every private PDF content type.

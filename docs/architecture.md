@@ -4,6 +4,17 @@ DM Forge is a modular monolith built with the Next.js App Router and one Postgre
 
 ## Layers
 
+```text
+Browser UI → Next pages / actions / narrow Route Handlers → Prisma → PostgreSQL
+PDF → streaming storage → SourceDocument + ImportJob → local queue
+    → worker → native/OCR → layout/detection → parser → validation
+    → typed candidate → Review → transactional domain import + provenance
+```
+
+Development queue dispatch starts a detached Node/tsx process via `scripts/process-pdf-job.ts`; it invokes Python on demand. Packaged dispatch runs the queue inside the server and spawns the bundled worker. Neither requires a separately started Python service. PostgreSQL can be local or provided by Compose; `pnpm dev` starts only Next.
+
+No ADR collection exists in this repository. The decisions maintained here and in [distribution](distribution.md)—local monolith, explicit process/path boundaries, JSON worker contract and human review—are sufficient without adding a separate decision-record workflow. Operational entry points are [development](desarrollo.md), [database](database.md), [testing](testing.md) and [maintenance](maintenance.md).
+
 - `src/app` contains routes, Server Components, and Server Actions. Pages query Prisma directly when a separate service would add no useful boundary.
 - `src/components` contains reusable interface components such as the sidebar, validated entity form, and monster statblock.
 - `src/features/<domain>` contains concrete domain behavior. The compendium importer and global search live here because both are shared outside a single route.
@@ -40,7 +51,7 @@ DMForge.exe (.NET 8 self-contained launcher)
 
 The program folder contains immutable application and runtime files. Mutable database, private documents, extraction artifacts, configuration, logs, and future backups live under `%LOCALAPPDATA%\DMForge` by default. `DMFORGE_PACKAGED=1` is the explicit mode switch; packaged worker and OCR resolution never depends on `PATH`. Development keeps Docker PostgreSQL, the Python source worker, system Tesseract, and repository-local private storage.
 
-The launcher is the process owner. A local named mutex prevents duplicate launchers, the saved application and database ports are reused while available, and both services bind only to loopback. A token-protected local shutdown route lets the launcher disconnect Prisma and stop Next before `pg_ctl stop -m fast`. Health checks cover the application, database, writable private storage, PDF worker, OCR executable, and required OCR languages. See [distribution.md](distribution.md) for the full lifecycle and artifact contract.
+The launcher is the process owner. A local named mutex prevents duplicate launchers, the saved application and database ports are reused while available, and both services bind only to loopback. A token-protected local shutdown route lets the launcher disconnect Prisma and stop Next before `pg_ctl stop -m fast`. HTTP health queries the database and checks storage access; packaged mode also checks worker/OCR executable and language-file access, without processing a PDF. Development reports worker/OCR as `development` and requires a separate `pdf:check`. Launcher runtime diagnostics execute the bundled components. See [distribution.md](distribution.md) for the full lifecycle and artifact contract.
 
 Private PDF upload uses `POST /api/private-documents/upload` with `Content-Type: application/pdf` and a raw request body. The Node-only handler streams into `AppPaths.documentUploads`, enforces `MAX_PDF_UPLOAD_MB` against both declared and received bytes, validates filename/MIME/header/trailer, and calculates SHA-256 in the same pass. It flushes the temporary file, atomically renames it inside private storage, and only then transactionally creates `SourceBook`, `SourceDocument`, and `ImportJob`. The queue is awakened after that transaction. Browser upload progress and cancellation use XHR for this route only; all other application requests keep their existing mechanisms.
 

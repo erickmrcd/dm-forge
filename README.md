@@ -2,7 +2,7 @@
 
 DM Forge es una aplicación web local para Dungeon Masters de D&D 5e. Organiza campañas, aventuras, capítulos, escenas, PNJ, encuentros, puzles y monstruos propios, y ofrece un compendio de consulta con contenido SRD 5.1 e importaciones privadas revisables desde PDF.
 
-La versión del código es **0.3.0** y sigue sin publicarse. El repositorio contiene el proceso para crear una carpeta portable para Windows x64, pero no incluye un ejecutable ni un instalador ya generado.
+El milestone **v0.3.6** es documental dentro de la estabilización v0.3.x. La versión declarada sigue siendo **0.3.0**, no publicada según el changelog. El próximo empaquetado formal se reserva para **v0.4.0**. El repositorio contiene el proceso para crear una carpeta portable para Windows x64, pero no incluye un ejecutable ni un instalador ya generado.
 
 ## Qué se puede hacer hoy
 
@@ -16,6 +16,8 @@ La versión del código es **0.3.0** y sigue sin publicarse. El repositorio cont
 No es un VTT, un constructor de personajes, un gestor de iniciativa ni un motor automático de reglas. Tampoco tiene autenticación, colaboración, instalador, actualizador o copia/restauración integrada. Consulta la lista completa y el estado de los pendientes en [ROADMAP.md](ROADMAP.md).
 
 ## Elegir una guía
+
+[Índice documental](docs/README.md): usuario y maintainer/developer, con guías de DB, pruebas, diagnóstico, mantenimiento, Git y release.
 
 - [Guía de uso](docs/uso.md): instalar o arrancar, recorrer los flujos disponibles, localizar datos y logs, conservar datos y resolver errores habituales.
 - [Guía de desarrollo](docs/desarrollo.md): preparar Windows, macOS o Linux, configurar el entorno, ejecutar comprobaciones y abordar un cambio pequeño desde `devs`.
@@ -33,40 +35,42 @@ Desde la raíz del repositorio, en PowerShell:
 
 ```powershell
 corepack enable
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
 docker compose up -d
 pnpm install --frozen-lockfile
-python -m pip install -r tools/pdf_import/requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r tools/pdf_import/requirements.txt
+$env:PATH = (Join-Path (Get-Location) '.venv\Scripts') + ';' + $env:PATH
 pnpm db:migrate
-pnpm db:seed
-pnpm srd:import
+pnpm db:generate
+pnpm pdf:check
 pnpm dev
 ```
 
-Abre <http://localhost:3000>. `pnpm db:seed` carga una campaña ficticia y `pnpm srd:import` carga el subconjunto SRD local; ambos procesos son independientes. Si PowerShell bloquea `pnpm.ps1`, usa `pnpm.cmd` en los comandos escritos como `pnpm`. La preparación completa, las variantes Bash y la parada limpia están en la [guía de desarrollo](docs/desarrollo.md).
+Configura `PDF_WORKER_PYTHON=".venv/Scripts/python.exe"` en `.env` antes de importar PDF; el PATH anterior sólo dura esta terminal. Abre <http://localhost:3000>. `pnpm db:seed` carga una campaña ficticia y `pnpm srd:import` carga el subconjunto SRD local; ambos procesos son independientes. Si PowerShell bloquea `pnpm.ps1`, usa `pnpm.cmd` en los comandos escritos como `pnpm`. La preparación completa, las variantes Bash y la parada limpia están en la [guía de desarrollo](docs/desarrollo.md).
 
 ## Comandos principales
 
 Todos se ejecutan desde la raíz del repositorio.
 
-| Comando              | Resultado esperado                                                        |
-| -------------------- | ------------------------------------------------------------------------- |
-| `pnpm dev`           | Servidor de desarrollo en `http://localhost:3000`                         |
-| `pnpm build`         | Build de producción de Next.js en `.next/`                                |
-| `pnpm lint`          | ESLint termina sin avisos ni errores                                      |
-| `pnpm test`          | Pruebas Vitest; las de integración necesitan PostgreSQL preparado         |
-| `pnpm format:check`  | Comprueba el formato sin modificar archivos                               |
-| `pnpm db:migrate`    | Aplica o crea migraciones de desarrollo                                   |
-| `pnpm db:seed`       | Recrea únicamente la muestra ficticia de DM Forge                         |
-| `pnpm srd:import`    | Valida e importa idempotentemente el compendio SRD local                  |
-| `pnpm pdf:check`     | Comprueba Python, OCR, idiomas y almacenamiento privado                   |
-| `pnpm pdf:test`      | Prueba extracción nativa, OCR, layout y parsers PDF                       |
-| `pnpm dist:windows`  | Genera la carpeta portable Windows x64                                    |
-| `pnpm dist:check`    | Valida estructura, runtimes, licencias y limpieza del artefacto           |
-| `pnpm runtime:check` | Ejecuta diagnósticos de los componentes empaquetados                      |
-| `pnpm dist:smoke`    | Prueba dos arranques, persistencia y PDF empaquetado                      |
-| `pnpm db:studio`     | Abre Prisma Studio para inspección manual                                 |
-| `pnpm db:reset`      | **Destructivo:** reinicia, migra y vuelve a sembrar la base de desarrollo |
+| Comando              | Resultado esperado                                                 |
+| -------------------- | ------------------------------------------------------------------ |
+| `pnpm dev`           | Servidor de desarrollo en `http://localhost:3000`                  |
+| `pnpm build`         | Build de producción de Next.js en `.next/`                         |
+| `pnpm lint`          | ESLint termina sin avisos ni errores                               |
+| `pnpm test`          | Pruebas Vitest; las de integración necesitan PostgreSQL preparado  |
+| `pnpm format:check`  | Comprueba el formato sin modificar archivos                        |
+| `pnpm db:migrate`    | Aplica o crea migraciones de desarrollo                            |
+| `pnpm db:seed`       | Recrea únicamente la muestra ficticia de DM Forge                  |
+| `pnpm srd:import`    | Valida e importa idempotentemente el compendio SRD local           |
+| `pnpm pdf:check`     | Comprueba Python, OCR, idiomas y almacenamiento privado            |
+| `pnpm pdf:test`      | Prueba extracción nativa, OCR, layout y parsers PDF                |
+| `pnpm dist:windows`  | Genera la carpeta portable Windows x64                             |
+| `pnpm dist:check`    | Valida estructura, runtimes, licencias y limpieza del artefacto    |
+| `pnpm runtime:check` | Ejecuta diagnósticos de los componentes empaquetados               |
+| `pnpm dist:smoke`    | Prueba dos arranques, persistencia y PDF empaquetado               |
+| `pnpm db:studio`     | Abre Prisma Studio para inspección manual                          |
+| `pnpm db:reset`      | **Destructivo:** borra datos y reaplica migraciones; seed separado |
 
 ## Estructura del proyecto
 
@@ -89,4 +93,4 @@ docs/               guías de uso, desarrollo, distribución y diseño
 
 ## Licencias y datos
 
-Parte del compendio se adapta del SRD 5.1 bajo CC BY 4.0. Las atribuciones y el inventario de terceros están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Antes de distribuir binarios se debe resolver el bloqueo de licencia de PyMuPDF descrito en la [guía de distribución](docs/distribution.md).
+Parte del compendio se adapta del SRD 5.1 bajo CC BY 4.0. Las atribuciones y el inventario de terceros están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Los PDF, datos extraídos, bases y artifacts privados nunca deben entrar en Git; consulta [propiedad de datos](docs/maintenance.md). Antes de distribuir binarios se debe resolver el bloqueo de licencia de PyMuPDF descrito en la [guía de distribución](docs/distribution.md).

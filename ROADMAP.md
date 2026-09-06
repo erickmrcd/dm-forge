@@ -11,6 +11,15 @@ DM Forge trabaja en familias de versiones pequeñas y revisables. Este archivo s
 - **v0.2.4:** especies, variantes y trasfondos conscientes del ruleset.
 - **v0.3.0 en código:** base portable Windows x64, launcher nativo, runtimes privados, diagnóstico, smoke tests y subida PDF por streaming. La release sigue pendiente por los gates siguientes.
 
+## Milestones v0.3.x — estabilización y documentación
+
+- **v0.3.1:** correcciones del parser de monstruos; rama histórica existente.
+- **v0.3.2 / v0.3.3:** skipped; sin funcionalidades atribuidas retroactivamente.
+- **v0.3.4:** estabilidad de importación; revisión manual pendiente indicada abajo.
+- **v0.3.5:** validación y Review; cambios recogidos en `[Unreleased]`.
+- **v0.3.6 — Maintainer & Developer Documentation:** guías operativas y auditoría documental pendientes de revisión manual. Sin funciones nuevas, binarios ni release; package.json conserva 0.3.0.
+- **v0.4.0:** próximo milestone empaquetado y siguiente fase funcional; alcance por acordar, sujeto a gates de distribución.
+
 ## Pendientes confirmados
 
 ### DIST-001 — Resolver la licencia de distribución de PyMuPDF
@@ -63,7 +72,7 @@ DM Forge trabaja en familias de versiones pequeñas y revisables. Este archivo s
 
 ## Dirección ya documentada, no comprometida
 
-- v0.3.x continúa centrada en estabilización del runtime y correcciones verificadas; no cada parche produce binario.
+- v0.3.x continúa centrada en estabilización del runtime, correcciones verificadas y documentación; no cada parche produce binario.
 - v0.4.0 se planteó como siguiente release empaquetada y base de worldbuilding, pero su alcance concreto todavía no es requisito de mantenimiento.
 - macOS, Linux, ARM, migración a shell de escritorio y acceso multiusuario no forman parte del alcance v0.3.x.
 

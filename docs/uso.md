@@ -8,7 +8,7 @@ Esta guía describe la aplicación que existe en el repositorio, no las funcione
 
 Es la opción destinada al usuario final. No necesita Docker, Node.js, pnpm, Python, PostgreSQL, Tesseract, Git, .NET, permisos de administrador ni conexión a Internet: esos runtimes viajan dentro de la carpeta.
 
-Limitación actual: la versión 0.3.0 figura como no publicada en `CHANGELOG.md`, no existe `dist/` en este checkout y el repositorio no incluye un ZIP o ejecutable ya construido. Primero hay que generar y validar el artefacto siguiendo [Distribución manual](distribution.md).
+Limitación actual: la versión 0.3.0 figura como no publicada en `CHANGELOG.md`, los artefactos locales bajo `dist/` están ignorados por Git y no equivalen a una release publicada. Primero hay que generar y validar el artefacto siguiendo [Distribución manual](distribution.md).
 
 Requisitos finales confirmados por el código:
 
@@ -27,7 +27,7 @@ Set-Location .\DMForge\dm-forge-win-x64
 
 El primer comando extrae el ZIP sin instalar servicios; el segundo entra en la carpeta que contiene `DMForge.exe`; el tercero inicia el lanzador. Si el nombre o la estructura del ZIP son distintos, entra manualmente en la carpeta donde esté `DMForge.exe`. El resultado esperado es una consola abierta y, tras superar las comprobaciones de salud, el navegador en una dirección local `http://127.0.0.1:<puerto>`.
 
-En el primer arranque se crea una base PostgreSQL privada, se aplican migraciones, se carga el subconjunto SRD y se inicia Next.js. Puede tardar hasta 90 segundos. En arranques posteriores se reutilizan la base y los puertos si siguen disponibles.
+En el primer arranque se crea una base PostgreSQL privada, se aplican migraciones, se carga el subconjunto SRD y se inicia Next.js. La espera de salud del servidor tiene un límite de 90 segundos, además del tiempo de inicialización de DB y migraciones. En arranques posteriores se reutilizan la base y los puertos si siguen disponibles.
 
 No muevas sólo `DMForge.exe`: conserva junta toda la carpeta, incluidos `app/`, `prisma/`, `prisma-cli/`, `runtime/` y `licenses/`.
 
@@ -109,7 +109,7 @@ El programa permanece donde se extrajo. Los datos mutables están separados en:
 `-- backups\                    carpeta creada, sin función de backup implementada
 ```
 
-Pega `%LOCALAPPDATA%\DMForge` en la barra de Explorer para abrirla. Los logs rotan a una copia `.1` al alcanzar 5 MiB. No compartas `config/dmforge.json`, PDF, textos extraídos ni artefactos de depuración.
+Pega `%LOCALAPPDATA%\DMForge` en la barra de Explorer para abrirla. Al inicializar el logger del launcher se rotan los logs mayores de 5 MiB a `.1`; no es rotación continua durante cada escritura. No compartas `config/dmforge.json`, PDF, textos extraídos ni artefactos de depuración.
 
 La variable `DMFORGE_PORTABLE=1` mueve los datos a `user-data` junto al ejecutable. Es una base técnica, no una interfaz de usuario: debe estar definida en cada arranque y mezclar arranques con y sin ella hace que parezca que los datos han desaparecido porque se consultan dos ubicaciones distintas.
 
