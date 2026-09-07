@@ -6,7 +6,7 @@
 
 ## Maintainer / developer
 
-Todos los procedimientos parten de la raíz del checkout salvo indicación expresa. Los comandos de publicación son instrucciones manuales para una futura versión; v0.3.6 es documental y el próximo empaquetado formal se reserva para v0.4.0.
+Todos los procedimientos parten de la raíz del checkout salvo indicación expresa. v0.3.7 introduce Markdown como documento intermedio de la biblioteca privada; consulta [importación PDF](pdf-import.md) para generar, inspeccionar y reparsear. Los comandos de publicación son instrucciones manuales para una futura versión; estos milestones conservan la versión de aplicación 0.3.0 y el próximo empaquetado formal se reserva para v0.4.0.
 
 | Quiero…                                    | Guía                                                   |
 | ------------------------------------------ | ------------------------------------------------------ |

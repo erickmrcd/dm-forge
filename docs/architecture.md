@@ -7,7 +7,7 @@ DM Forge is a modular monolith built with the Next.js App Router and one Postgre
 ```text
 Browser UI → Next pages / actions / narrow Route Handlers → Prisma → PostgreSQL
 PDF → streaming storage → SourceDocument + ImportJob → local queue
-    → worker → native/OCR → layout/detection → parser → validation
+    → worker → native/OCR → layout → Markdown → detection → parser → validation
     → typed candidate → Review → transactional domain import + provenance
 ```
 
@@ -93,7 +93,8 @@ concurrency-limited local runner
         |
         v
 Python: native/render → preprocessing → adaptive local OCR
-        → page segmentation → detector + continuation detector
+        → page segmentation → extracted.md + document metadata
+        → Markdown reader → detector + continuation detector
         → parser → validator
         |
         v
@@ -109,11 +110,13 @@ reviewedData + revalidation + explicit duplicate resolution
 typed domain entity + typed Source relation
 ```
 
-The normalized document pipeline is shared. `ImportJob.type` selects one content adapter after layout reconstruction: Monster, Spell, Magic Item, Character Class, Feat, Species, or Background. `ClassSectionDetector`, `SpeciesSectionDetector`, and `BackgroundSectionDetector` are deliberately stateful across pages. Class progression and Background characteristic tables share one fragment-geometry row grouper; their parsers interpret different headers and cells. Adapters own only detection, conservative continuation, parsing, validation, and deterministic confidence. They do not duplicate upload, storage, extraction, preprocessing, OCR, reading order, progress, cancellation, or reprocessing.
+The v0.3.7 boundary separates **Source** (the original PDF and existing book/document identity), **Document** (normalized private Markdown), and **Entity** (typed candidates and approved compendium records). Each job writes an immutable `extracted.md` and `document.json` extraction metadata before detection; nullable `SourceDocument.markdownPath`/`markdownMetadata` reference the latest usable generated document. A failed regeneration preserves a prior usable document, and earlier jobs retain their snapshots. Page markers preserve book/page provenance, and extraction status distinguishes complete, partial, and failed documents independently of parsing. This adds no second storage system or queue, and older documents remain valid without Markdown.
+
+The normalized document pipeline is shared. `ImportJob.type` selects one content adapter after reading the Markdown document: Monster, Spell, Magic Item, Character Class, Feat, Species, or Background. Matching prior page geometry can supplement the Markdown for grids, tables, and spatial continuation; changed text discards stale hints. The monster adapter also accepts standalone Markdown. `ClassSectionDetector`, `SpeciesSectionDetector`, and `BackgroundSectionDetector` are deliberately stateful across pages. Class progression and Background characteristic tables share one fragment-geometry row grouper; their parsers interpret different headers and cells. Adapters own only detection, conservative continuation, parsing, validation, and deterministic confidence. They do not duplicate upload, storage, extraction, preprocessing, OCR, reading order, progress, cancellation, or reprocessing.
 
 Candidates remain typed (`MonsterImportCandidate`, `SpellImportCandidate`, `MagicItemImportCandidate`, `ClassImportCandidate`, `FeatImportCandidate`, `SpeciesImportCandidate`, and `BackgroundImportCandidate`) instead of using an unbounded JSON catch-all. Class candidates contain a validated hierarchical payload: metadata, progression, features, embedded subclasses, subclass features, fragment provenance, and parser version. Species candidates contain either a complete Species/traits/Variants hierarchy or a standalone Variant. Background candidates contain proficiencies, optional 2024 fields, features, and structured characteristic tables. Standalone subclass and Variant candidates use the same audited lifecycle but require an explicit parent before import.
 
-The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`. Progress and results are atomic JSON files under the ignored private job directory; PostgreSQL remains authoritative for user-visible status and queue membership. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost.
+The Python boundary preserves page geometry and is versioned with `schemaVersion`, `extractorVersion`, and `parserVersion`; Markdown metadata separately records its `extractionVersion`. Markdown, metadata, progress, and results are written atomically under the ignored private job directory; PostgreSQL remains authoritative for user-visible status and queue membership. OCR is an interface with a replaceable local engine, currently Tesseract. A page independently chooses native extraction or OCR, so hybrid documents do not pay unnecessary OCR cost. Page extraction errors are recorded while other pages continue; the generated document survives downstream parser failure.
 
 Extraction, image preprocessing, OCR selection/fallback, reading-order reconstruction, page segmentation, statblock detection, cross-page continuation, parsing, validation, confidence scoring, and persistence are separate modules. The parser never decides whether pages continue and never inserts a Monster. Candidate data and original extracted text must pass through review/import behavior first.
 
@@ -123,7 +126,7 @@ Preprocessing uses local Pillow/OpenCV and is conservative: OSD orientation, bou
 
 Multipage candidates retain ordered source fragments with page number, bounding box, region role, and reading order. The continuation detector joins only high-confidence adjacent regions; uncertain continuity and ambiguous layouts route to review. Repeated headers and footers remain in the page model with low relevance rather than being destroyed.
 
-`ImportJob` rows receive periodic heartbeats. Queue startup and import pages reconcile stale active rows to `INTERRUPTED`; Retry creates a linked job for the same document. A private local scheduler lock prevents duplicate runners, `PDF_IMPORT_MAX_CONCURRENCY` bounds heavy work, and PostgreSQL—not the lock or process memory—remains the queue source of truth. Cancellation is cooperative between pages. Reprocessing can either rebuild every phase or reuse persisted page extraction and rerun detection/parsing.
+`ImportJob` rows receive periodic heartbeats. Queue startup and import pages reconcile stale active rows to `INTERRUPTED`; Retry creates a linked job for the same document. A private local scheduler lock prevents duplicate runners, `PDF_IMPORT_MAX_CONCURRENCY` bounds heavy work, and PostgreSQL—not the lock or process memory—remains the queue source of truth. Cancellation is cooperative between pages. Reprocessing can either rebuild Markdown from the PDF or reuse saved Markdown and rerun detection/parsing without PDF extraction or OCR. Legacy page-result reuse first creates Markdown. The private library exposes document status and a contained plain-text Markdown view; editing remains a future workflow. See [pdf-import](pdf-import.md) for metadata, CLI usage, and layout limitations.
 
 ## Rendering and queries
 
@@ -137,7 +140,7 @@ Campaign owns Adventures and NPCs. Adventure owns Chapters, Encounters, and Puzz
 
 Conditions, Equipment, and RuleArticle are independent global compendium records. Their schemas include stable slugs and source metadata so future legal datasets or homebrew workflows can use the same provenance boundary.
 
-Private source documents do not own imported domain entities. Soft-deleting a document removes the private PDF while retaining Monsters, Spells, Magic Items, Classes, Subclasses, Feats, Species, Variants, Backgrounds, and provenance metadata. Source-document foreign keys are optional so imported records survive a missing document. Class/subclass features, Species/Variant traits, and Background features retain direct page ranges. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset; subclasses and Variants additionally include their parent. Matching never crosses the 2014/2024 boundary.
+Private source documents do not own imported domain entities. Soft-deleting a document removes the private PDF, generated Markdown, and private job artifacts while retaining Monsters, Spells, Magic Items, Classes, Subclasses, Feats, Species, Variants, Backgrounds, and provenance metadata. Source-document foreign keys are optional so imported records survive a missing document. Class/subclass features, Species/Variant traits, and Background features retain direct page ranges. Retry jobs link to their predecessor for traceability, and candidates preserve multipage fragment geometry. Duplicate detection uses normalized name plus ruleset; subclasses and Variants additionally include their parent. Matching never crosses the 2014/2024 boundary.
 
 Class approval is a single database transaction covering the class, progression rows, class features, embedded subclasses, subclass features, and all source rows. Species approval similarly covers the Species, traits, embedded Variants, Variant traits, and source rows. Background approval covers the Background, features, characteristic tables, optional unambiguous Origin Feat relation, and source. Standalone subclass and Variant approvals are separately atomic and do not update their parents. Restrictive content foreign keys prevent an accidental parent delete from cascading through a hierarchy; callers must explicitly inspect and remove dependants.
 

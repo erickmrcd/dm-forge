@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { documentMarkdownMetadataSchema } from "./markdown-metadata";
 import { statBlockEntrySchema } from "../../domain/monster";
 
 export const documentLanguageSchema = z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]);
@@ -322,6 +323,7 @@ const pageSchema = z.object({
 const sourceFragmentSchema = z.object({
   pageNumber: z.number().int().positive(),
   text: z.string(),
+  rawMarkdown: z.string().optional(),
   x: z.number(),
   y: z.number(),
   width: z.number(),
@@ -339,6 +341,7 @@ export const workerCandidateSchema = z.object({
   sourcePageEnd: z.number().int().positive(),
   extractionMethod: z.enum(["NATIVE", "OCR", "HYBRID"]),
   rawText: z.string().min(1),
+  rawMarkdown: z.string().optional(),
   sourceFragments: z.array(sourceFragmentSchema),
   detectionConfidence: z.number().min(0).max(1),
   ocrConfidence: z.number().min(0).max(1).nullable(),
@@ -394,6 +397,7 @@ const workerStatsSchema = z.object({
 
 export const workerResultSchema = z.object({
   schemaVersion: z.literal(1),
+  document: documentMarkdownMetadataSchema.optional(),
   jobId: z.string().min(1),
   contentType: z
     .enum([

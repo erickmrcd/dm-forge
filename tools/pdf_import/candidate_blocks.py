@@ -20,6 +20,7 @@ def fragments(
             "readingOrder": line.get("readingOrder", index),
             "regionRole": region.get("role", "MAIN"),
             "relevance": line.get("relevance", region.get("relevance", "NORMAL")),
+            **{key: line[key] for key in ("markdownStart", "markdownEnd") if key in line},
         }
         for index, line in enumerate(lines)
         if line.get("text", "").strip()

@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileSearch, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
+import { FileSearch, FileText, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { prisma } from "@/lib/prisma";
 import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
+import { documentMarkdownMetadataSchema } from "@/features/pdf-import/markdown-document";
+import { hasJobMarkdownSnapshot } from "@/features/pdf-import/markdown-document";
 import {
   cancelImportJobAction,
   deleteSourceDocumentAction,
@@ -138,6 +140,13 @@ export default async function ImportJobPage({
   const active = activeStatuses.has(job.status);
   const retryable = ["INTERRUPTED", "FAILED", "CANCELLED"].includes(job.status);
   const reusableExtraction = Array.isArray(job.pageMetadata) && job.pageMetadata.length > 0;
+  const hasMarkdown = Boolean(job.sourceDocument.markdownPath) && !job.sourceDocument.deletedAt;
+  const hasJobMarkdown = !job.sourceDocument.deletedAt && (await hasJobMarkdownSnapshot(job.id));
+  const parsedMarkdownMetadata = documentMarkdownMetadataSchema.safeParse(
+    job.sourceDocument.markdownMetadata,
+  );
+  const markdownMetadata = parsedMarkdownMetadata.success ? parsedMarkdownMetadata.data : null;
+  const reusableMarkdown = hasMarkdown && markdownMetadata?.extractionStatus !== "FAILED";
   const bookTitle = job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title;
   return (
     <>
@@ -157,11 +166,26 @@ export default async function ImportJobPage({
                 <FileSearch size={14} /> Open PDF
               </Link>
             ) : null}
-            {!active && !retryable && !job.sourceDocument.deletedAt ? (
+            {hasJobMarkdown || hasMarkdown ? (
+              <Link
+                className="button"
+                href={
+                  hasJobMarkdown
+                    ? `/api/source-documents/${job.sourceDocument.id}/markdown?job=${job.id}`
+                    : `/api/source-documents/${job.sourceDocument.id}/markdown`
+                }
+                target="_blank"
+              >
+                <FileText size={14} />{" "}
+                {hasJobMarkdown ? "View job Markdown" : "View current Markdown"}
+              </Link>
+            ) : null}
+            {!active && !job.sourceDocument.deletedAt ? (
               <form action={reprocessDocumentAction.bind(null, job.sourceDocument.id)}>
                 <select
                   className="input"
                   name="contentType"
+                  aria-label="Content to detect"
                   defaultValue={
                     job.type === "SPELL_PDF"
                       ? "SPELLS"
@@ -187,11 +211,13 @@ export default async function ImportJobPage({
                   <option value="BACKGROUNDS">Backgrounds</option>
                 </select>
                 <button className="button" name="mode" type="submit" value="FULL">
-                  <RefreshCw size={14} /> Reprocess
+                  <RefreshCw size={14} />{" "}
+                  {hasMarkdown ? "Regenerate Markdown" : "Generate Markdown"}
                 </button>
-                {reusableExtraction ? (
+                {reusableMarkdown || (!hasMarkdown && reusableExtraction) ? (
                   <button className="button" name="mode" type="submit" value="REUSE_EXTRACTION">
-                    <RotateCcw size={14} /> Reuse OCR, rerun parser
+                    <RotateCcw size={14} />{" "}
+                    {reusableMarkdown ? "Detect content from Markdown" : "Reuse saved extraction"}
                   </button>
                 ) : null}
               </form>
@@ -215,6 +241,65 @@ export default async function ImportJobPage({
       />
       {error ? <p className="form-error">{error}</p> : null}
       {job.errorMessage ? <p className="form-error">{job.errorMessage}</p> : null}
+      <section className="section card">
+        <h2 className="section-title">Private document</h2>
+        <dl className="detail-list">
+          <div style={{ display: "contents" }}>
+            <dt>Original PDF</dt>
+            <dd>{job.sourceDocument.deletedAt ? "Deleted" : "Available"}</dd>
+          </div>
+          <div style={{ display: "contents" }}>
+            <dt>Markdown</dt>
+            <dd>
+              {!hasMarkdown
+                ? job.sourceDocument.deletedAt
+                  ? "Deleted"
+                  : "Not generated"
+                : markdownMetadata?.extractionStatus === "PARTIAL"
+                  ? "Generated partially — some pages could not be extracted"
+                  : markdownMetadata?.extractionStatus === "FAILED"
+                    ? "Extraction failed — no usable page content"
+                    : "Generated"}
+            </dd>
+          </div>
+          <div style={{ display: "contents" }}>
+            <dt>Document pages</dt>
+            <dd>{job.sourceDocument.pageCount ?? markdownMetadata?.pageCount ?? "—"}</dd>
+          </div>
+          {hasMarkdown && markdownMetadata ? (
+            <div style={{ display: "contents" }}>
+              <dt>Extraction</dt>
+              <dd>
+                {markdownMetadata.textPages} text · {markdownMetadata.ocrPages} OCR ·{" "}
+                {markdownMetadata.failedPages} failed
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+        {reusableMarkdown ? (
+          <p className="muted small">
+            Detect content reuses the saved Markdown. Regenerate Markdown extracts the PDF again and
+            then detects candidates for review.
+          </p>
+        ) : !job.sourceDocument.deletedAt ? (
+          <p className="muted small">
+            Generate Markdown to inspect the extracted document and reuse it for future detection.
+            Existing review candidates remain available.
+          </p>
+        ) : null}
+        {hasMarkdown && markdownMetadata?.pageErrors.length ? (
+          <details className="raw-source">
+            <summary>Pages with extraction errors ({markdownMetadata.pageErrors.length})</summary>
+            <ul>
+              {markdownMetadata.pageErrors.map((pageError, index) => (
+                <li key={`${pageError.pageNumber}-${index}`}>
+                  Page {pageError.pageNumber}: {pageError.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </section>
       <div className="stat-grid import-stats">
         <div className="stat">
           <strong className="stat-value">
@@ -362,8 +447,16 @@ export default async function ImportJobPage({
             </div>
             <div style={{ display: "contents" }}>
               <dt>Extraction mode</dt>
-              <dd>{job.reuseExtraction ? "Reused prior OCR/extraction" : "Full processing"}</dd>
+              <dd>
+                {job.reuseExtraction ? "Reuse saved document / extraction" : "Full processing"}
+              </dd>
             </div>
+            {hasMarkdown && markdownMetadata ? (
+              <div style={{ display: "contents" }}>
+                <dt>Markdown extraction version</dt>
+                <dd>{markdownMetadata.extractionVersion}</dd>
+              </div>
+            ) : null}
           </dl>
           <pre>{JSON.stringify(job.pageMetadata, null, 2)}</pre>
         </details>
@@ -422,14 +515,14 @@ export default async function ImportJobPage({
       </section>
       {!active && !job.sourceDocument.deletedAt ? (
         <section className="section danger-zone">
-          <h2 className="section-title">Private document</h2>
+          <h2 className="section-title">Delete private document</h2>
           <p className="muted small">
-            Deleting the PDF removes the source-page link. Imported Compendium records and
-            provenance metadata remain available.
+            Deleting the document removes the private PDF, generated Markdown, and source-page
+            links. Imported Compendium records and provenance metadata remain available.
           </p>
           <form action={deleteSourceDocumentAction.bind(null, job.sourceDocument.id)}>
             <button className="button button-danger" type="submit">
-              <Trash2 size={14} /> Delete private PDF
+              <Trash2 size={14} /> Delete private document
             </button>
           </form>
         </section>

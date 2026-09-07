@@ -1,5 +1,6 @@
 import { prisma } from "../../lib/prisma";
 import { ACTIVE_IMPORT_STATUSES, pdfImportStaleMinutes } from "./job-policy";
+import { isReusableDocumentMarkdown } from "./markdown-metadata";
 
 export async function reconcileStalePdfImportJobs(now = new Date()): Promise<number> {
   const staleBefore = new Date(now.getTime() - pdfImportStaleMinutes() * 60_000);
@@ -35,7 +36,7 @@ export async function reconcileStalePdfImportJobs(now = new Date()): Promise<num
   return stale.length;
 }
 
-export async function createPdfImportRetryJob(previousJobId: string, reuseExtraction = false) {
+export async function createPdfImportRetryJob(previousJobId: string, reuseExtraction?: boolean) {
   const previous = await prisma.importJob.findUnique({
     where: { id: previousJobId },
     include: { sourceDocument: true },
@@ -51,7 +52,12 @@ export async function createPdfImportRetryJob(previousJobId: string, reuseExtrac
       sourceDocumentId: previous.sourceDocumentId,
       ocrLanguage: previous.ocrLanguage,
       retryOfJobId: previous.id,
-      reuseExtraction,
+      reuseExtraction:
+        reuseExtraction ??
+        isReusableDocumentMarkdown(
+          previous.sourceDocument.markdownPath,
+          previous.sourceDocument.markdownMetadata,
+        ),
       type: previous.type,
     },
   });
