@@ -29,6 +29,13 @@ from tools.pdf_import.backgrounds import BackgroundSectionDetector, BackgroundSe
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.extraction import JobCancelledError, extract_document
 from tools.pdf_import.layout import normalize_document_layout
+from tools.pdf_import.markdown_document import (
+    candidate_markdown,
+    document_metadata,
+    extraction_version_from_markdown,
+    generate_markdown,
+    pages_from_markdown,
+)
 from tools.pdf_import.monsters import MonsterBlockDetector, MonsterStatBlockParser, score_candidate, validate_monster
 from tools.pdf_import.spells import SpellBlockDetector, SpellBlockParser
 from tools.pdf_import.spells.confidence import score_spell
@@ -44,9 +51,13 @@ logger = logging.getLogger("dm_forge.pdf_import")
 
 
 def _atomic_json(path: Path, value: dict) -> None:
+    _atomic_text(path, json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def _atomic_text(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.write_text(value, encoding="utf-8")
     for attempt in range(8):
         try:
             os.replace(temporary, path)
@@ -161,6 +172,9 @@ def run(
     cancel_file: Path | None = None,
     reuse_result: Path | None = None,
     content_type: str = "MONSTERS",
+    reuse_markdown: Path | None = None,
+    title: str | None = None,
+    source_document_id: str | None = None,
 ) -> dict:
     progress_path = output_directory / "progress.json"
     result_path = output_directory / "result.json"
@@ -171,7 +185,19 @@ def run(
 
     progress({"stage": "ANALYZING", "processedPages": 0})
     engine = TesseractOcrEngine()
-    if reuse_result:
+    if reuse_markdown:
+        markdown = reuse_markdown.read_text(encoding="utf-8")
+        hints = None
+        if reuse_result and reuse_result.is_file():
+            try:
+                hints = _load_reusable_pages(reuse_result)
+            except (OSError, ValueError, KeyError, TypeError):
+                logger.warning("job=%s stage=markdown hint=unavailable", job_id)
+        if hints:
+            normalize_document_layout(hints)
+        pages = pages_from_markdown(markdown, hints)
+        progress({"stage": "DETECTING", "totalPages": len(pages), "processedPages": len(pages), "reusedExtraction": True})
+    elif reuse_result:
         pages = _load_reusable_pages(reuse_result)
         progress(
             {
@@ -193,6 +219,20 @@ def run(
             debug_directory=output_directory / "debug" if debug else None,
             cancelled=(lambda: bool(cancel_file and cancel_file.exists())),
         )
+    if not reuse_markdown:
+        normalize_document_layout(pages)
+        markdown = generate_markdown(pages, title or document.stem, source_document_id)
+        pages = pages_from_markdown(markdown, pages)
+    metadata = document_metadata(
+        pages,
+        source_document_id,
+        extraction_version_from_markdown(markdown),
+    )
+    _atomic_text(output_directory / "extracted.md", markdown)
+    _atomic_json(output_directory / "document.json", metadata)
+    logger.info("job=%s source=%s stage=markdown pages=%s status=%s reused=%s", job_id, source_document_id or document.name, len(pages), metadata["extractionStatus"], bool(reuse_markdown))
+    if cancel_file and cancel_file.exists():
+        raise JobCancelledError("PDF import was cancelled before detection.")
     progress(
         {
             "stage": "DETECTING",
@@ -203,7 +243,6 @@ def run(
             "failedPages": sum(page.error is not None for page in pages),
         }
     )
-    normalize_document_layout(pages)
     processors = {
         "MONSTERS": (MonsterBlockDetector(), MonsterStatBlockParser(), validate_monster, score_candidate, PARSER_VERSION),
         "SPELLS": (SpellBlockDetector(), SpellBlockParser(), validate_spell, score_spell, SPELL_PARSER_VERSION),
@@ -249,6 +288,10 @@ def run(
     )
     candidates = []
     for detected_candidate in detected:
+        raw_markdown = candidate_markdown(markdown, detected_candidate)
+        if raw_markdown:
+            detected_candidate["rawMarkdown"] = raw_markdown
+            detected_candidate["sourceFragments"][0]["rawMarkdown"] = raw_markdown
         try:
             parsing_candidate = candidate_for_parsing(detected_candidate)
             parsed = (
@@ -384,7 +427,8 @@ def run(
         "extractorVersion": EXTRACTOR_VERSION,
         "parserVersion": parser_version,
         "ocrEngine": engine.name,
-        "ocrVersion": engine.version() if ocr_pages and failed_pages < ocr_pages else None,
+        "ocrVersion": engine.version() if not reuse_markdown and not reuse_result and ocr_pages and failed_pages < ocr_pages else None,
+        "document": metadata,
         "stats": {
             "totalPages": len(pages),
             "processedPages": len(pages),
@@ -446,6 +490,9 @@ def main() -> int:
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--cancel-file", type=Path)
     parser.add_argument("--reuse-result", type=Path)
+    parser.add_argument("--reuse-markdown", type=Path)
+    parser.add_argument("--title")
+    parser.add_argument("--source-document-id")
     parser.add_argument(
         "--content-type",
         default="MONSTERS",
@@ -454,11 +501,13 @@ def main() -> int:
     arguments = parser.parse_args()
     if arguments.check:
         return check_environment()
-    if not arguments.document or not arguments.job or not arguments.output:
-        parser.error("--document, --job, and --output are required unless --check is used")
+    if not arguments.job or not arguments.output:
+        parser.error("--job and --output are required unless --check is used")
+    if not arguments.document and not arguments.reuse_markdown and not arguments.reuse_result:
+        parser.error("--document is required for extraction; reparse may use --reuse-markdown or --reuse-result")
     try:
         run(
-            arguments.document.resolve(),
+            arguments.document.resolve() if arguments.document else Path("markdown-source.pdf"),
             arguments.job,
             arguments.output.resolve(),
             arguments.language,
@@ -467,6 +516,9 @@ def main() -> int:
             arguments.cancel_file.resolve() if arguments.cancel_file else None,
             arguments.reuse_result.resolve() if arguments.reuse_result else None,
             arguments.content_type,
+            arguments.reuse_markdown.resolve() if arguments.reuse_markdown else None,
+            arguments.title,
+            arguments.source_document_id,
         )
     except JobCancelledError:
         logger.info("job=%s stage=cancelled", arguments.job)

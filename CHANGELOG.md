@@ -6,6 +6,7 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Documentation
 
+- Documented the v0.3.7 Source → Markdown Document → Entity boundary, extraction metadata, private inspection, reparse workflow, and focused validation; application version remains 0.3.0 pending the separate packaged release.
 - Added a maintainer documentation index, PostgreSQL/Prisma workflow, testing and smoke checklist, troubleshooting, maintenance and Git guides.
 - Updated development setup and the complete script/environment inventory, including direct Python diagnostic behavior and packaged overrides.
 - Expanded distribution internals and the manual release checklist for the future v0.4.0 packaging milestone.
@@ -33,6 +34,10 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Added
 
+- Canonical private Markdown snapshots generated before entity detection, with page provenance, extraction version, complete/partial/failed outcomes, and page diagnostics.
+- Nullable Markdown metadata on existing source documents, library/job document status, and a private plain-text viewer without destructive backfill.
+- Markdown-based detection/reparse through the existing jobs and adapters, standalone monster Markdown input, and retained legacy extraction-result reuse.
+- Synthetic coverage for Markdown structure, multi-entity parsing, per-page failures, old documents, and reparse without PDF extraction or OCR.
 - Added hierarchical Class import previews, issue-to-editor/source navigation, explicit subentity exclusions, Review queue filters, and error-first prioritization.
 - Added persisted `reviewedData`, common validation issues, and validation timestamps to all private import candidate types.
 - Windows x64 standalone distribution build with a self-contained .NET launcher.
@@ -47,6 +52,7 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Changed
 
+- Private document parsers consume generated Markdown; retained PDF geometry supplements matching text for grids, tables, and provenance without replacing the document representation.
 - Next.js now emits its production standalone server.
 - Application, private-storage, worker, OCR, runtime, and SRD paths resolve through an explicit development/packaged boundary.
 - Packaged import jobs invoke the bundled executable while development continues to invoke the Python source worker.

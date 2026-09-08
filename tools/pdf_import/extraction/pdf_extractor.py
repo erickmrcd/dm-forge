@@ -77,27 +77,37 @@ def extract_document(
 
     with pymupdf.open(document_path) as document:
         total_pages = document.page_count
-        for index, page in enumerate(document):
+        for index in range(total_pages):
             if cancelled and cancelled():
                 raise JobCancelledError("PDF import was cancelled between pages.")
             page_number = index + 1
-            native_items = _native_items(page)
             method = "NATIVE"
-            items = native_items
+            items: list[DocumentTextItem] = []
             error_message = None
+            width, height = 612.0, 792.0
             extraction_metadata: dict = {"extractionMethod": "NATIVE"}
-
-            if not policy.is_usable(native_items):
-                method = "OCR"
-                image_path = pages_directory / f"page-{page_number:05d}.png"
-                pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
-                pixmap.save(image_path)
-                try:
+            image_path = pages_directory / f"page-{page_number:05d}.png"
+            try:
+                page = document[index]
+                width, height = float(page.rect.width), float(page.rect.height)
+                items = _native_items(page)
+                # Sparse title/blank pages without raster content do not benefit
+                # from OCR. A scan or hybrid page still uses the quality policy.
+                needs_ocr = not policy.is_usable(items) and (
+                    bool(page.get_images()) or (not items and bool(page.get_drawings()))
+                )
+                if needs_ocr:
+                    method = "OCR"
+                    extraction_metadata = {"extractionMethod": "OCR"}
+                    logger.debug("document=%s page=%s stage=ocr", document_path.name, page_number)
+                    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False)
+                    pixmap.save(image_path)
+                    del pixmap
                     ocr_result = ocr_engine.analyze_page(
                         image_path=image_path,
                         requested_language=language,
-                        page_width=float(page.rect.width),
-                        page_height=float(page.rect.height),
+                        page_width=width,
+                        page_height=height,
                         timeout_seconds=timeout_seconds,
                         debug_directory=debug_directory,
                     )
@@ -106,22 +116,23 @@ def extract_document(
                         "extractionMethod": "OCR",
                         **ocr_result.metadata,
                     }
-                except OcrUnavailableError as error:
-                    items = []
-                    error_message = str(error)
-                except Exception as error:  # per-page failures are preserved and processing continues
-                    items = []
-                    error_message = f"OCR failed on page {page_number}: {error}"
-                finally:
-                    image_path.unlink(missing_ok=True)
-                    image_path.with_name(f"{image_path.stem}-preprocessed.png").unlink(
-                        missing_ok=True
-                    )
+                    if not items:
+                        error_message = f"OCR produced no usable text on page {page_number}."
+            except OcrUnavailableError as error:
+                error_message = str(error)
+            except Exception as error:  # native extraction, rendering and OCR are page-local
+                error_message = f"{method} extraction failed on page {page_number}: {error}"
+            finally:
+                for temporary in (image_path, image_path.with_name(f"{image_path.stem}-preprocessed.png")):
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("document=%s page=%s stage=cleanup error=temporary-image", document_path.name, page_number)
 
             layout = DocumentPageLayout(
                 page_number=page_number,
-                width=float(page.rect.width),
-                height=float(page.rect.height),
+                width=width,
+                height=height,
                 extraction_method=method,
                 items=items,
                 error=error_message,

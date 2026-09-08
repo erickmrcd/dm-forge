@@ -1,6 +1,6 @@
 # Private compendium PDF import
 
-The current v0.3.x implementation provides a local, deterministic `PDF → typed candidate → reviewed domain entity` workflow hardened for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
+The v0.3.7 milestone provides a local, deterministic `PDF → extracted Markdown → typed candidate → reviewed domain entity` workflow for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
 
 ## Architecture
 
@@ -16,6 +16,8 @@ XHR raw upload with progress/cancel
       → page-level native extraction or rendered scan
       → image preprocessing + local Tesseract OCR
       → coordinate-preserving page segmentation
+      → atomic extracted.md + document.json
+      → Markdown document reader (optional matching geometry hints)
       → statblock detection + continuation detection
       → deterministic parsing, validation, and confidence
   → atomic result.json contract
@@ -28,7 +30,19 @@ The database is the source of truth for queue and lifecycle state. A worker is n
 
 The binary is not sent through a Server Action. The dedicated route consumes neither multipart `request.formData()` nor `File.arrayBuffer()`, never encodes PDF bytes as base64, and never builds a whole-file `Buffer`. It uses stream backpressure from the incoming request to the filesystem while retaining only fixed validation windows and the incremental hash state. Server Actions remain capped at 2 MB for ordinary mutations.
 
-The stable process boundary is JSON. The runner invokes `tools/pdf_import/process.py` with a contained document path, job directory, OCR language, timeout, cooperative cancel file, and optional debug/reuse flags. Normal logs identify document, job, page, and stage but never print full extracted content.
+The stable process boundary remains JSON, alongside the reusable Markdown document. The runner invokes `tools/pdf_import/process.py` with a contained document path, job directory, OCR language, timeout, cooperative cancel file, and optional debug/reuse flags. Normal logs identify document, job, page, extraction method, and stage without printing full extracted content.
+
+## Source, Document, and Entity
+
+- **Source:** the original private PDF and existing `SourceDocument`/`SourceBook` identity.
+- **Document:** UTF-8 `imports/<job-id>/extracted.md`, generated before entity detection. It preserves readable headings, paragraphs, lists, conservatively reconstructed tables, content regions, and `<!-- source-page: N -->` page boundaries. Parsing never overwrites it.
+- **Entity:** typed candidates keep `rawText`, `sourceFragments`, immutable `parsedData`, and separate user `reviewedData`; approval still writes domain entities and provenance through the existing Review workflow.
+
+`SourceDocument.markdownPath` and `markdownMetadata` are nullable, additive fields pointing to the latest usable generated document; a completely failed regeneration preserves a prior document when available. Older jobs retain their own Markdown snapshot. Existing document identity, title, original filename, timestamps, and page count are reused rather than copied into a second library model. Existing PDFs and imported entities require no destructive migration or automatic backfill. Apply the added migration with `pnpm exec prisma migrate deploy` against the intended development database and regenerate the client with `pnpm db:generate` before running the updated application; validation against an isolated database does not update another installation.
+
+The Markdown metadata records `extractionVersion`, `extractionStatus` (`EXTRACTED`, `PARTIAL`, or `FAILED`), `pageCount`, `textPages`, `ocrPages`, `failedPages`, and page-specific errors. The worker saves it before parsing, so a parser failure does not discard a successful extraction. These document outcomes complement the existing job lifecycle: a fully extracted document may still have invalid candidates or a failed parser. A failed page remains represented by its page boundary and diagnostic; usable later pages continue through detection. No usable pages produces `FAILED`, not a successful empty extraction.
+
+All content adapters consume pages reconstructed from Markdown. Existing `result.json` page geometry is optional supporting evidence for ability grids, tables, and spatial continuation only when its text still matches the Markdown region. Changed text invalidates those hints. Monsters can be detected from standalone Markdown without the PDF or an extraction result; complex tables in other adapters may lose precision without geometry. Original page items remain in `result.json` for source inspection.
 
 Monster statblocks are parsed region-first. Six-column English (`STR DEX CON INT WIS CHA`) and Spanish (`FUE DES CON INT SAB CAR`) ability grids use word bounding boxes as their primary source, so score/modifier cells do not depend on generic PDF reading order. A deterministic text fallback remains available when coordinates are incomplete. Monster names are selected from headings spatially associated with the classification and core AC/HP/Speed anchors rather than from the largest heading on the page.
 
@@ -97,12 +111,12 @@ The default private layout is:
 storage/private/
 ├── documents/       uploaded PDFs with generated UUID filenames
 │   └── tmp/         in-progress UUID `.part` files
-├── imports/         per-job result.json, progress.json and error.json
+├── imports/         per-job extracted.md, metadata, result/progress/error JSON
 │   └── <job>/debug/ optional private images/text/regions in either mode
 └── pages/           reserved private page artifacts
 ```
 
-`/storage/private/` and `/data/private/` are ignored by Git. `PRIVATE_STORAGE_PATH` may point elsewhere, but all stored relative paths pass a containment check. Browser access resolves a `SourceDocument.id`; browser-supplied paths and filenames are not trusted.
+`/storage/private/` and `/data/private/` are ignored by Git. `PRIVATE_STORAGE_PATH` may point elsewhere, but all stored relative paths pass a containment check. Browser access resolves a `SourceDocument.id`; browser-supplied paths and filenames are not trusted. `GET /api/source-documents/<id>/markdown` serves contained private content as plain text with no caching; embedded HTML is not executed. Extracted Markdown has the same privacy requirements as the PDF and must stay out of fixtures, Git, and distribution artifacts. Deleting a source document also removes its generated Markdown and private job artifacts while preserving imported compendium records.
 
 Rendered working images are removed after OCR by default. With `PDF_IMPORT_DEBUG=true`, the worker retains the original render, preprocessed render, selected OCR text/metadata, and detected regions under the private job directory. Debug artifacts must be reviewed before sharing and must never become fixtures, snapshots, seeds, or Git content.
 
@@ -225,13 +239,13 @@ Terminal alternatives are `INTERRUPTED`, `FAILED`, and `CANCELLED`.
 
 The runner updates `lastHeartbeatAt` while the Python child is alive, including intervals between progress-file writes. Queue startup and import pages reconcile active jobs whose heartbeat exceeds `PDF_IMPORT_STALE_MINUTES` (5 by default), mark them `INTERRUPTED`, preserve diagnostics, and make Retry available.
 
-Retry creates a new `ImportJob` for the same `SourceDocument` and stores `retryOfJobId`; the original job remains auditable. Reprocess offers either a full run or `Reuse OCR, rerun parser` when a prior result contains reusable page extraction. PostgreSQL remains authoritative in both cases.
+Retry creates a new `ImportJob` for the same `SourceDocument` and stores `retryOfJobId`; the original job remains auditable. Full reprocessing regenerates Markdown from the PDF; detection from existing Markdown skips extraction and OCR. Legacy jobs with only reusable `result.json` pages can still reuse extraction, generating Markdown before detection. PostgreSQL remains authoritative for every job.
 
 Cancellation sets durable `CANCELLED` state. The TypeScript runner writes a private cancel request and Python checks it between pages, allowing the current OCR call to finish instead of killing it unsafely.
 
 The local queue uses `PDF_IMPORT_MAX_CONCURRENCY=1` by default. One private scheduler lock prevents duplicate local runners, while queued jobs and active states remain in PostgreSQL. A stale scheduler lock expires only beyond the configured job timeout.
 
-The job UI shows current stage/page, elapsed time, heartbeat, native/OCR counts, candidates, and warnings. Versions, retry linkage, extraction reuse, and page OCR metadata live under Technical details.
+The library and job UI expose Markdown availability and extraction outcome alongside existing PDF, page, candidate, and warning details. View Markdown opens the generated document as private plain text. Versions, retry linkage, extraction reuse, and page OCR metadata live under Technical details.
 
 ## Performance and reprocessing
 
@@ -239,8 +253,22 @@ The job UI shows current stage/page, elapsed time, heartbeat, native/OCR counts,
 - Original/preprocessed comparison is bounded.
 - PSM fallback is quality-triggered and limited.
 - Working renders are removed outside debug mode.
-- Parser-only reprocessing loads persisted page items and skips rendering, preprocessing, and OCR.
+- Parser-only reprocessing reads saved Markdown and skips PDF extraction, rendering, preprocessing, and OCR.
 - Full reprocessing creates a traceable new job and never replaces the source document.
+
+### Generate, inspect, and reparse
+
+In the application, upload a PDF at `/compendium/import`, select its content type and ruleset, and let the existing job complete extraction and detection. Open View Markdown to inspect the document, then use the existing candidate Review screen before import. Generate Markdown or Regenerate Markdown performs full reprocessing; Reuse saved extraction remains available for legacy jobs when retained page results permit it. Detect content from Markdown creates new candidates without changing approved entities or previous review work. Both generation actions continue through detection and Review in the existing job.
+
+For local debugging with a fictional document, the same worker can be run directly:
+
+```powershell
+python tools/pdf_import/process.py --document storage/private/documents/fictional.pdf --job markdown-demo --output storage/private/imports/markdown-demo --title "Fictional Bestiary" --content-type MONSTERS
+Get-Content -Encoding UTF8 storage/private/imports/markdown-demo/extracted.md
+python tools/pdf_import/process.py --reuse-markdown storage/private/imports/markdown-demo/extracted.md --job markdown-reparse --output storage/private/imports/markdown-reparse --content-type MONSTERS
+```
+
+Use a new output directory for each run. Direct CLI runs write private artifacts; the application runner is responsible for persisting candidates and associating the document with a library record. `--reuse-result <prior-result.json>` remains the legacy extraction-reuse path. The optional `--title` supplies the document heading. Reparse can operate without the PDF; it cannot recover text that the original extraction missed. Full regeneration is the action for extraction defects.
 
 ## Typed content adapters
 
@@ -275,7 +303,7 @@ pnpm pdf:test
 pnpm test
 ```
 
-Python tests generate only original DM Forge fiction at runtime. Fast deterministic tests retain fake OCR engines for native/scanned/hybrid selection, layout, PSM fallback, parser validation, multipage joining, uncertain continuation, and false-continuation protection.
+Python tests generate only original DM Forge fiction at runtime. Fast deterministic tests retain fake OCR engines for native/scanned/hybrid selection, layout, PSM fallback, parser validation, multipage joining, uncertain continuation, and false-continuation protection. Markdown regressions cover document structure and page provenance, failed/empty pages, standalone and multiple-monster parsing, partial/invalid content, extraction reuse without reopening the PDF, and compatibility with legacy page results. See [testing](testing.md) for database isolation and application smoke checks.
 
 The integration suite invokes installed Tesseract against raster-only PDFs and covers scanned Monster, Spell, Magic Item, Class progression, and Feat candidates, a hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. PostgreSQL integration covers provenance, hierarchy transactions, rollback, standalone subclass sources, duplicate decisions, SRD regression, and Global Search.
 
@@ -289,9 +317,9 @@ The canonical environment table, including packaged behavior, is in [development
 
 First separate HTTP upload failure, worker failure and a candidate legitimately requiring Review; follow [troubleshooting](troubleshooting.md). Use the selected content adapter and ruleset shown in Technical details. The diagram above illustrates Monsters; the same boundary persists Spell, MagicItem, Class/Subclass, Feat, Species/Variant and Background candidates through their corresponding models before domain import.
 
-Set `PDF_IMPORT_DEBUG=true` in `.env` for development and restart Next before creating a new job. Packaged mode can inherit the environment flag too; it is not technically restricted to development. Full Reprocess rebuilds extraction; reuse OCR reruns parsing from a prior reusable result, so it cannot repair missing original OCR words.
+Set `PDF_IMPORT_DEBUG=true` in `.env` for development and restart Next before creating a new job. Packaged mode can inherit the environment flag too; it is not technically restricted to development. Full Reprocess rebuilds extraction and Markdown; detection from Markdown reruns parsing from the saved document, so it cannot repair missing original OCR words.
 
-Under private `imports/<job-id>/`, `result.json` retains page items and candidates, `progress.json` describes processing, and `error.json` is written on failure. Optional `debug/` includes `detected-regions.json`, `monster-regions.json` for Monsters, renders/preprocessed images and OCR evidence. The shared runner log is `<app-data>/logs/pdf-worker.log`; there is no per-job `worker.log`. Compare these locally with Review source fragments and immutable `parsedData`; user corrections persist in separate `reviewedData`.
+Under private `imports/<job-id>/`, first compare `extracted.md` and `document.json` with the PDF. `result.json` retains page items and candidates, `progress.json` describes processing, and `error.json` is written on failure. Optional `debug/` includes `detected-regions.json`, `monster-regions.json` for Monsters, renders/preprocessed images and OCR evidence. The shared runner log is `<app-data>/logs/pdf-worker.log`; there is no per-job `worker.log`. Compare these locally with Review source fragments and immutable `parsedData`; user corrections persist in separate `reviewedData`.
 
 | Problem                              | Inspect locally                                                                         | Relevant implementation / next step                                                                                   |
 | ------------------------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -307,6 +335,9 @@ Confidence measures extraction evidence; a high-confidence value can still viola
 
 ## Remaining limitations
 
+- TODO: add an explicit Markdown correction/save workflow with revision provenance and reparse; v0.3.7 provides inspection only and preserves generated snapshots.
+- TODO: improve complex table reconstruction, including merged cells and ambiguous column alignment, without inventing missing values.
+- TODO: improve automatic column/reading-order detection for irregular layouts; current segmentation and Markdown conversion are best effort.
 - OCR is not infallible; very low resolution, damaged scans, unusual fonts, or severe backgrounds can fail.
 - Extremely ornamented or non-standard layouts can require manual region/text correction.
 - Continuation is deliberately conservative and may leave a genuinely related page for review rather than risk combining distinct entries.

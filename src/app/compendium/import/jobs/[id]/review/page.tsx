@@ -22,6 +22,7 @@ import {
   reviewPriority,
 } from "../../../review-queue-filters";
 import { ReviewDiagnostics } from "../../../review-diagnostics";
+import { hasJobMarkdownSnapshot } from "@/features/pdf-import/markdown-document";
 
 const pendingStatuses = new Set(["DETECTED", "PARSED", "NEEDS_REVIEW", "APPROVED"]);
 
@@ -181,6 +182,7 @@ export default async function MonsterReviewPage({
   const technicalDetails = selected ? parserTechnicalDetails(selected.sourceFragments) : null;
   const showTechnicalDetails =
     process.env.NODE_ENV === "development" || process.env.PDF_IMPORT_DEBUG === "true";
+  const hasJobMarkdown = !job.sourceDocument.deletedAt && (await hasJobMarkdownSnapshot(job.id));
 
   return (
     <>
@@ -189,9 +191,25 @@ export default async function MonsterReviewPage({
         title="Monster review"
         description={`${job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title} · ${counts.detected} detected · ${counts.imported} imported`}
         actions={
-          <Link className="button" href={`/compendium/import/jobs/${job.id}`}>
-            Back to job
-          </Link>
+          <>
+            {hasJobMarkdown ||
+            (job.sourceDocument.markdownPath && !job.sourceDocument.deletedAt) ? (
+              <Link
+                className="button"
+                href={
+                  hasJobMarkdown
+                    ? `/api/source-documents/${job.sourceDocument.id}/markdown?job=${job.id}`
+                    : `/api/source-documents/${job.sourceDocument.id}/markdown`
+                }
+                target="_blank"
+              >
+                {hasJobMarkdown ? "View job Markdown" : "View current Markdown"}
+              </Link>
+            ) : null}
+            <Link className="button" href={`/compendium/import/jobs/${job.id}`}>
+              Back to job
+            </Link>
+          </>
         }
       />
       {query.error ? <p className="form-error">{query.error}</p> : null}

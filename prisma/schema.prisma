@@ -373,6 +373,8 @@ model SourceDocument {
   pageCount              Int?
   fileSize               BigInt?
   processingStatus       DocumentProcessingStatus @default(STORED)
+  markdownPath           String?
+  markdownMetadata       Json?
   deletedAt              DateTime?
   jobs                   ImportJob[]
   monsterSources         MonsterSource[]

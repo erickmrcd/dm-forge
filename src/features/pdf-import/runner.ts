@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { createWriteStream, readFileSync } from "node:fs";
-import { access, mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ImportJob, ImportJobStatus, Prisma } from "../../generated/prisma/client";
 import { ensureAppDirectories, isPackagedRuntime, resolveAppPaths } from "../../lib/app-paths";
@@ -21,6 +21,7 @@ import {
   type ValidationResult,
 } from "./validation";
 import { resolvePdfWorkerInvocation } from "./worker-runtime";
+import { markdownReuseArguments, readJobMarkdownArtifact } from "./markdown-document";
 
 const ACTIVE_STAGES = new Set<ImportJobStatus>(ACTIVE_IMPORT_STATUSES);
 const TERMINAL_STATUSES: ImportJobStatus[] = ["FAILED", "INTERRUPTED", "CANCELLED", "COMPLETED"];
@@ -159,8 +160,30 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
   const errorPath = path.join(outputDirectory, "error.json");
   const cancelPath = path.join(outputDirectory, "cancel.requested");
   const logPath = path.join(appPaths.logs, "pdf-worker.log");
-  const log = createWriteStream(logPath, { flags: "a" });
   const startedAt = new Date();
+  let reuseArguments: string[] = [];
+  try {
+    if (job.reuseExtraction) {
+      reuseArguments = await markdownReuseArguments(
+        job.sourceDocument.markdownPath,
+        job.retryOfJobId,
+      );
+    }
+  } catch (error) {
+    await prisma.importJob.update({
+      where: { id: job.id },
+      data: {
+        status: "FAILED",
+        startedAt,
+        completedAt: new Date(),
+        lastHeartbeatAt: new Date(),
+        errorMessage:
+          error instanceof Error ? error.message : "The saved document could not be read.",
+      },
+    });
+    return;
+  }
+  const invocation = await resolvePdfWorkerInvocation();
 
   await prisma.$transaction([
     prisma.importJob.update({
@@ -181,7 +204,6 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     }),
   ]);
 
-  const invocation = await resolvePdfWorkerInvocation();
   const timeoutSeconds = Math.max(5, Number(process.env.PDF_PAGE_TIMEOUT_SECONDS ?? 60));
   const workerArguments = [
     ...invocation.prefixArguments,
@@ -199,42 +221,78 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     cancelPath,
     "--content-type",
     workerContentType(job.type),
+    "--title",
+    job.sourceDocument.title,
+    "--source-document-id",
+    job.sourceDocumentId,
+    ...reuseArguments,
   ];
   if (process.env.PDF_IMPORT_DEBUG?.toLowerCase() === "true") workerArguments.push("--debug");
-  if (job.reuseExtraction && job.retryOfJobId) {
-    const reusableResult = path.join(jobStorageDirectory(job.retryOfJobId), "result.json");
-    await access(reusableResult);
-    workerArguments.push("--reuse-result", reusableResult);
-  }
+  const log = await open(logPath, "a");
   const worker = spawn(/* turbopackIgnore: true */ invocation.command, workerArguments, {
     cwd: invocation.cwd,
     env: invocation.env,
-    stdio: ["ignore", log, log],
+    stdio: ["ignore", log.fd, log.fd],
     windowsHide: true,
   });
 
   const maximumMinutes = Math.max(1, Number(process.env.PDF_JOB_TIMEOUT_MINUTES ?? 120));
   let timedOut = false;
+  let workerFinished = false;
   const timeout = setTimeout(() => {
     timedOut = true;
     worker.kill();
   }, maximumMinutes * 60_000);
   const exit = new Promise<number>((resolve) => {
-    worker.once("error", () => resolve(-1));
-    worker.once("exit", (code) => resolve(code ?? -1));
-  });
-  while (worker.exitCode === null && !worker.killed) {
-    await delay(750);
-    await synchronizeProgress(job.id, progressPath);
-    const state = await prisma.importJob.findUnique({
-      where: { id: job.id },
-      select: { status: true },
+    worker.once("error", () => {
+      workerFinished = true;
+      resolve(-1);
     });
-    if (state?.status === "CANCELLED") await writeFile(cancelPath, "cancelled", "utf8");
+    worker.once("exit", (code) => {
+      workerFinished = true;
+      resolve(code ?? -1);
+    });
+  });
+  let exitCode: number;
+  try {
+    while (!workerFinished && !worker.killed) {
+      await delay(750);
+      await synchronizeProgress(job.id, progressPath);
+      const state = await prisma.importJob.findUnique({
+        where: { id: job.id },
+        select: { status: true },
+      });
+      if (state?.status === "CANCELLED") await writeFile(cancelPath, "cancelled", "utf8");
+    }
+    exitCode = await exit;
+  } finally {
+    clearTimeout(timeout);
+    if (!workerFinished) worker.kill();
+    await log.close();
   }
-  const exitCode = await exit;
-  clearTimeout(timeout);
-  log.end();
+
+  // Persist extraction independently of candidate parsing and validation. Each job keeps its
+  // immutable Markdown snapshot; a retry never overwrites the document used by prior reviews.
+  const artifact = await readJobMarkdownArtifact(job.id);
+  if (
+    artifact &&
+    (artifact.metadata.extractionStatus !== "FAILED" || !job.sourceDocument.markdownPath)
+  ) {
+    if (
+      artifact.metadata.sourceDocumentId &&
+      artifact.metadata.sourceDocumentId !== job.sourceDocumentId
+    ) {
+      throw new Error("Markdown source document identifier mismatch.");
+    }
+    await prisma.sourceDocument.updateMany({
+      where: { id: job.sourceDocumentId, deletedAt: null },
+      data: {
+        markdownPath: artifact.markdownPath,
+        markdownMetadata: artifact.metadata,
+        pageCount: artifact.metadata.pageCount,
+      },
+    });
+  }
 
   const persisted = await prisma.importJob.findUnique({
     where: { id: job.id },
@@ -678,7 +736,12 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     await transaction.importJob.update({
       where: { id: job.id },
       data: {
-        status: result.candidates.length ? "REVIEW_REQUIRED" : "COMPLETED",
+        status:
+          result.document?.extractionStatus === "FAILED"
+            ? "FAILED"
+            : result.candidates.length
+              ? "REVIEW_REQUIRED"
+              : "COMPLETED",
         ...result.stats,
         currentPage: result.stats.processedPages,
         completedAt: new Date(),
@@ -693,14 +756,20 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
           ...page.extractionMetadata,
           ...(page.error ? { error: page.error } : {}),
         })) as Prisma.InputJsonValue,
-        errorMessage: result.pageErrors.length
-          ? `${result.pageErrors.length} page(s) could not be processed. Review worker diagnostics.`
-          : null,
+        errorMessage:
+          result.document?.extractionStatus === "FAILED"
+            ? "No usable document content could be extracted. Inspect the Markdown and page diagnostics."
+            : result.pageErrors.length
+              ? `${result.pageErrors.length} page(s) could not be processed. Review worker diagnostics.`
+              : null,
       },
     });
     await transaction.sourceDocument.update({
       where: { id: job.sourceDocumentId },
-      data: { processingStatus: "READY", pageCount: result.stats.totalPages },
+      data: {
+        processingStatus: result.document?.extractionStatus === "FAILED" ? "FAILED" : "READY",
+        pageCount: result.stats.totalPages,
+      },
     });
   });
 }

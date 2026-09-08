@@ -3,6 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
+import { ACTIVE_IMPORT_STATUSES } from "@/features/pdf-import/job-policy";
+import { isReusableDocumentMarkdown } from "@/features/pdf-import/markdown-metadata";
 import {
   importHighConfidenceCandidates,
   importMonsterCandidate,
@@ -66,8 +69,23 @@ export async function reprocessDocumentAction(
   });
   if (!document || document.deletedAt)
     redirect("/compendium/import?error=The+source+document+is+unavailable.");
+  const activeJob = await prisma.importJob.findFirst({
+    where: {
+      sourceDocumentId: document.id,
+      status: { in: ["QUEUED", ...ACTIVE_IMPORT_STATUSES] },
+    },
+    select: { id: true },
+  });
+  if (activeJob) redirect(`/compendium/import/jobs/${activeJob.id}`);
   const previousJob = document.jobs[0];
-  const reuseExtraction = formData?.get("mode") === "REUSE_EXTRACTION";
+  const mode = formData?.get("mode");
+  const reusableMarkdown = isReusableDocumentMarkdown(
+    document.markdownPath,
+    document.markdownMetadata,
+  );
+  const reuseExtraction =
+    mode !== "FULL" &&
+    (reusableMarkdown || (mode === "REUSE_EXTRACTION" && !document.markdownPath));
   const requestedType = formData?.get("contentType");
   const type =
     requestedType === "SPELLS" ||
@@ -413,15 +431,25 @@ export async function deleteSourceDocumentAction(documentId: string): Promise<vo
       `/compendium/import/jobs/${activeJob.id}?error=Wait+for+processing+to+finish+before+deleting+the+document.`,
     );
   }
+  if (document.processingStatus === "PROCESSING") {
+    redirect(
+      "/compendium/import?error=The+document+worker+is+still+finishing.+Wait+before+deleting+it.",
+    );
+  }
   await removePrivateFile(document.storagePath);
   await Promise.all(document.jobs.map((job) => removeJobArtifacts(job.id)));
   await prisma.sourceDocument.update({
     where: { id: document.id },
-    data: { processingStatus: "DELETED", deletedAt: new Date() },
+    data: {
+      processingStatus: "DELETED",
+      deletedAt: new Date(),
+      markdownPath: null,
+      markdownMetadata: Prisma.DbNull,
+    },
   });
   revalidatePath("/compendium/import");
   redirect(
-    "/compendium/import?notice=The+private+PDF+was+deleted.+Imported+Compendium+entries+were+preserved.",
+    "/compendium/import?notice=The+private+PDF+and+generated+Markdown+were+deleted.+Imported+Compendium+entries+were+preserved.",
   );
 }
 
