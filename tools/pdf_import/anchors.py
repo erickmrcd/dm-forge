@@ -116,7 +116,14 @@ CLASS_SECTION_ANCHORS = {
 
 CLASS_TABLE_ANCHORS = {
     "level": ("level", "lvl", "nivel"),
-    "proficiencyBonus": ("proficiency bonus", "prof. bonus", "pb", "bonificador de competencia", "bc"),
+    "proficiencyBonus": (
+        "proficiency bonus",
+        "prof. bonus",
+        "pb",
+        "bonificador de competencia",
+        "competencia",
+        "bc",
+    ),
     "features": ("features", "class features", "rasgos", "rasgos de clase"),
 }
 

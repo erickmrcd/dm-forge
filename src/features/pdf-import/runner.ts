@@ -1,12 +1,16 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ImportJob, ImportJobStatus, Prisma } from "../../generated/prisma/client";
 import { ensureAppDirectories, isPackagedRuntime, resolveAppPaths } from "../../lib/app-paths";
 import { prisma } from "../../lib/prisma";
 import { reconcileStalePdfImportJobs } from "./job-control";
-import { ACTIVE_IMPORT_STATUSES, pdfImportMaxConcurrency } from "./job-policy";
+import {
+  ACTIVE_IMPORT_STATUSES,
+  pdfImportMaxConcurrency,
+  pdfImportPersistenceTimeoutMs,
+} from "./job-policy";
 import { importPipelineFailureCode } from "./import-errors";
 import { normalizedMonsterName } from "./monster-data";
 import { normalizedImportProgress } from "./progress-counters";
@@ -25,7 +29,14 @@ import { markdownReuseArguments, readJobMarkdownArtifact } from "./markdown-docu
 
 const ACTIVE_STAGES = new Set<ImportJobStatus>(ACTIVE_IMPORT_STATUSES);
 const TERMINAL_STATUSES: ImportJobStatus[] = ["FAILED", "INTERRUPTED", "CANCELLED", "COMPLETED"];
+const REUSE_SOURCE_READY_STATUSES: ImportJobStatus[] = ["REVIEW_REQUIRED", ...TERMINAL_STATUSES];
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+function persistWorkerResult<T>(
+  action: (transaction: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(action, { timeout: pdfImportPersistenceTimeoutMs() });
+}
 
 function logValidationIssues(
   jobId: string,
@@ -116,7 +127,25 @@ function workerError(errorPath: string, fallback: string): string {
 async function recordUnexpectedJobFailure(jobId: string, error: unknown): Promise<void> {
   const code = importPipelineFailureCode(error);
   const errorType = error instanceof Error ? error.name : "UnknownError";
-  console.error(`job=${jobId} stage=persist error=${errorType} code=${code}`);
+  const databaseCode =
+    typeof error === "object" && error && "code" in error && typeof error.code === "string"
+      ? error.code
+      : undefined;
+  const message =
+    error instanceof Error ? error.message.replace(/\s+/g, " ").slice(0, 2_000) : "Unknown error";
+  const diagnostic = `job=${jobId} stage=persist error=${errorType} code=${code}${databaseCode ? ` databaseCode=${databaseCode}` : ""} message=${JSON.stringify(message)}`;
+  console.error(diagnostic);
+  try {
+    const appPaths = resolveAppPaths();
+    await ensureAppDirectories(appPaths);
+    await appendFile(
+      path.join(appPaths.logs, "pdf-worker.log"),
+      `${new Date().toISOString()} ERROR ${diagnostic}\n`,
+      "utf8",
+    );
+  } catch (logError) {
+    console.error(`job=${jobId} stage=persist-log error=${String(logError)}`);
+  }
   const job = await prisma.importJob.findUnique({
     where: { id: jobId },
     select: { sourceDocumentId: true },
@@ -426,7 +455,7 @@ export async function processPdfImportJob(jobId: string): Promise<void> {
     duplicateIdsByName.set(duplicate.normalizedName, ids);
   }
 
-  await prisma.$transaction(async (transaction) => {
+  await persistWorkerResult(async (transaction) => {
     if (job.type === "SPELL_PDF") {
       await transaction.spellImportCandidate.deleteMany({ where: { importJobId: job.id } });
     } else if (job.type === "MAGIC_ITEM_PDF") {
@@ -816,7 +845,14 @@ export async function runPdfImportQueue(preferredJobId?: string): Promise<void> 
         continue;
       }
       const queued = await prisma.importJob.findMany({
-        where: { status: "QUEUED" },
+        where: {
+          status: "QUEUED",
+          OR: [
+            { reuseExtraction: false },
+            { retryOfJobId: null },
+            { retryOfJob: { status: { in: REUSE_SOURCE_READY_STATUSES } } },
+          ],
+        },
         orderBy: { createdAt: "asc" },
         take: available,
         select: { id: true },

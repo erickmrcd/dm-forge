@@ -258,7 +258,7 @@ The library and job UI expose Markdown availability and extraction outcome along
 
 ### Generate, inspect, and reparse
 
-In the application, upload a PDF at `/compendium/import`, select its content type and ruleset, and let the existing job complete extraction and detection. Open View Markdown to inspect the document, then use the existing candidate Review screen before import. Generate Markdown or Regenerate Markdown performs full reprocessing; Reuse saved extraction remains available for legacy jobs when retained page results permit it. Detect content from Markdown creates new candidates without changing approved entities or previous review work. Both generation actions continue through detection and Review in the existing job.
+In the application, upload a PDF at `/compendium/import`, select one or more content types and a ruleset, and let the jobs complete extraction and detection. The first job extracts the PDF once; the remaining selected adapters wait for that job and reuse its Markdown. Each type keeps a separate candidate Review screen. Open View Markdown to inspect the document before importing. Generate Markdown or Regenerate Markdown performs full reprocessing; Reuse saved extraction remains available for legacy jobs when retained page results permit it. Detect content from Markdown creates new candidates without changing approved entities or previous review work.
 
 For local debugging with a fictional document, the same worker can be run directly:
 
@@ -272,7 +272,7 @@ Use a new output directory for each run. Direct CLI runs write private artifacts
 
 ## Typed content adapters
 
-The upload form requires an explicit content type: Monsters, Spells, Magic Items, Classes / Subclasses, Feats, Species, or Backgrounds. After normalized layout, the job runs only that adapter. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
+The upload form requires at least one explicit content type: Monsters, Spells, Magic Items, Classes / Subclasses, Feats, Species, or Backgrounds. A single upload can select any combination. The server creates one traceable `ImportJob` per adapter under the same `SourceDocument`, while dependent jobs reuse the first job's Markdown rather than extracting or OCRing the PDF again. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
 
 Species detection combines Race/Raza/Species/Especie terminology with Size, Speed, Languages, Traits, layout, and document sequence. It keeps up to eight adjacent pages, starts a new candidate when another anchored Species begins, and treats parent-bearing standalone Variant/Subrace sections as their own candidates. Background detection combines Background/Trasfondo with 2014 and 2024 field anchors, continues through feature and Suggested Characteristics pages, and stops when another anchored Background begins. All English/Spanish vocabulary is centralized in `anchors.py`.
 

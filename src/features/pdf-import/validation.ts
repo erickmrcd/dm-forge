@@ -81,6 +81,16 @@ export function normalizeValidationName(value: string): string {
     .trim();
 }
 
+function isSubclassProgressionPlaceholder(value: string): boolean {
+  const normalized = normalizeValidationName(value);
+  return (
+    /\b(feature|trait|rasgo)\b/.test(normalized) &&
+    /\b(subclass|archetype|path|circle|tradition|domain|oath|subclase|arquetipo|senda|circulo|tradicion|dominio|juramento)\b/.test(
+      normalized,
+    )
+  );
+}
+
 function commonIssues(context: ValidationContext): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (context.privateImport && (!context.sourceBookId || !context.sourceDocumentId)) {
@@ -528,7 +538,7 @@ export function validateClassCandidate(
     includedClassFeatures.map((feature) => normalizeValidationName(feature.name)).filter(Boolean),
   );
   for (const [name, featureLevels] of progressionFeatures) {
-    if (!describedNames.has(name))
+    if (!describedNames.has(name) && !isSubclassProgressionPlaceholder(name))
       add(
         issues,
         "WARNING",

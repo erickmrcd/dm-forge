@@ -45,7 +45,11 @@ import {
 import { createPdfImportRetryJob } from "@/features/pdf-import/job-control";
 import { queuePdfImportJob } from "@/features/pdf-import/runner";
 import { removeJobArtifacts, removePrivateFile } from "@/features/pdf-import/storage";
-import { importJobType, type PdfContentType } from "@/features/pdf-import/upload";
+import {
+  pdfContentTypeForJob,
+  pdfImportJobPlan,
+  uniquePdfContentTypes,
+} from "@/features/pdf-import/content-types";
 import { saveCandidateReview } from "@/features/pdf-import/review-state";
 import type { CandidateContentType } from "@/features/pdf-import/validation";
 
@@ -86,29 +90,33 @@ export async function reprocessDocumentAction(
   const reuseExtraction =
     mode !== "FULL" &&
     (reusableMarkdown || (mode === "REUSE_EXTRACTION" && !document.markdownPath));
-  const requestedType = formData?.get("contentType");
-  const type =
-    requestedType === "SPELLS" ||
-    requestedType === "MAGIC_ITEMS" ||
-    requestedType === "MONSTERS" ||
-    requestedType === "CHARACTER_CLASSES" ||
-    requestedType === "FEATS" ||
-    requestedType === "SPECIES" ||
-    requestedType === "BACKGROUNDS"
-      ? importJobType(requestedType as PdfContentType)
-      : (previousJob?.type ?? "MONSTER_PDF");
-  const job = await prisma.importJob.create({
-    data: {
-      sourceDocumentId: document.id,
-      ocrLanguage: previousJob?.ocrLanguage ?? document.sourceBook?.language ?? "AUTO",
-      retryOfJobId: previousJob?.id,
-      reuseExtraction,
-      type,
-    },
+  const requestedTypes = uniquePdfContentTypes(formData?.getAll("contentTypes") ?? []);
+  const contentTypes = requestedTypes.length
+    ? requestedTypes
+    : [pdfContentTypeForJob(previousJob?.type ?? "MONSTER_PDF")];
+  const plans = pdfImportJobPlan(contentTypes, reuseExtraction);
+  const jobs = await prisma.$transaction(async (transaction) => {
+    const created: { id: string }[] = [];
+    for (const plan of plans) {
+      created.push(
+        await transaction.importJob.create({
+          data: {
+            sourceDocumentId: document.id,
+            ocrLanguage: previousJob?.ocrLanguage ?? document.sourceBook?.language ?? "AUTO",
+            retryOfJobId: created[0]?.id ?? previousJob?.id,
+            reuseExtraction: plan.reuseExtraction,
+            type: plan.type,
+          },
+        }),
+      );
+    }
+    return created;
   });
-  queuePdfImportJob(job.id);
+  const firstJob = jobs[0];
+  if (!firstJob) redirect("/compendium/import?error=Select+at+least+one+content+type.");
+  queuePdfImportJob(firstJob.id);
   revalidatePath("/compendium/import");
-  redirect(`/compendium/import/jobs/${job.id}`);
+  redirect(`/compendium/import/jobs/${firstJob.id}`);
 }
 
 export async function approveContentCandidateAction(

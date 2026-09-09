@@ -30,6 +30,7 @@ let serverOutput = "";
 type UploadResponse = {
   documentId: string;
   importJobId: string;
+  importJobIds: string[];
   receivedBytes: number;
   sha256: string;
   maxRssDeltaBytes: number;
@@ -186,7 +187,11 @@ async function generateSyntheticPdf(
   }
 }
 
-function uploadHeaders(filename: string, title: string): Record<string, string> {
+function uploadHeaders(
+  filename: string,
+  title: string,
+  contentTypes = ["MONSTERS"],
+): Record<string, string> {
   return {
     "Content-Type": "application/pdf",
     "X-DMForge-Filename": encodeURIComponent(filename),
@@ -195,7 +200,7 @@ function uploadHeaders(filename: string, title: string): Record<string, string> 
     "X-DMForge-Publisher": encodeURIComponent("DM Forge fixtures"),
     "X-DMForge-Ruleset": "DND_5E_2014",
     "X-DMForge-Language": "ENGLISH",
-    "X-DMForge-Content-Type": "MONSTERS",
+    "X-DMForge-Content-Types": contentTypes.join(","),
   };
 }
 
@@ -204,9 +209,10 @@ async function uploadFile(
   originalFilename: string,
   title: string,
   includeLength = true,
+  contentTypes = ["MONSTERS"],
 ): Promise<Response> {
   const information = await stat(filename);
-  const headers = uploadHeaders(originalFilename, title);
+  const headers = uploadHeaders(originalFilename, title, contentTypes);
   if (includeLength) headers["Content-Length"] = String(information.size);
   return fetch(`http://127.0.0.1:${serverPort}/api/private-documents/upload`, {
     method: "POST",
@@ -218,7 +224,7 @@ async function uploadFile(
 
 async function remember(response: UploadResponse): Promise<void> {
   documentIds.push(response.documentId);
-  jobIds.push(response.importJobId);
+  jobIds.push(...response.importJobIds);
   const document = await prisma.sourceDocument.findUniqueOrThrow({
     where: { id: response.documentId },
   });
@@ -312,7 +318,11 @@ describe.sequential("streaming private PDF upload HTTP endpoint", () => {
     const title = `Small streaming fixture ${suffix}`;
     const fixture = path.join(testRoot, "small.pdf");
     const generated = await generateSyntheticPdf(fixture, 8 * 1024, title);
-    const response = await uploadFile(fixture, "Manual con espacios.pdf", title);
+    const response = await uploadFile(fixture, "Manual con espacios.pdf", title, true, [
+      "MONSTERS",
+      "SPELLS",
+      "FEATS",
+    ]);
     expect(response.status).toBe(201);
     const payload = (await response.json()) as UploadResponse;
     await remember(payload);
@@ -327,7 +337,20 @@ describe.sequential("streaming private PDF upload HTTP endpoint", () => {
       sha256: generated.sha256,
       fileSize: BigInt(generated.size),
     });
-    expect(document.jobs.some((job) => job.id === payload.importJobId)).toBe(true);
+    expect(payload.importJobIds).toHaveLength(3);
+    expect(document.jobs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "MONSTER_PDF", reuseExtraction: false }),
+        expect.objectContaining({ type: "SPELL_PDF", reuseExtraction: true }),
+        expect.objectContaining({ type: "FEAT_PDF", reuseExtraction: true }),
+      ]),
+    );
+    expect(document.jobs.find((job) => job.id === payload.importJobId)?.retryOfJobId).toBeNull();
+    expect(
+      document.jobs
+        .filter((job) => job.id !== payload.importJobId)
+        .every((job) => job.retryOfJobId === payload.importJobId),
+    ).toBe(true);
     expect((await stat(storedPaths.at(-1)!)).size).toBe(generated.size);
   }, 30_000);
 

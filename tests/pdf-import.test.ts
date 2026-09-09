@@ -2,7 +2,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizedMonsterName, validateCandidate } from "../src/features/pdf-import/monster-data";
 import { resolvePathInsideRoot } from "../src/features/pdf-import/private-path";
-import { pdfImportMaxConcurrency } from "../src/features/pdf-import/job-policy";
+import {
+  pdfImportMaxConcurrency,
+  pdfImportPersistenceTimeoutMs,
+} from "../src/features/pdf-import/job-policy";
 import { normalizedImportProgress } from "../src/features/pdf-import/progress-counters";
 import { importPipelineFailureCode } from "../src/features/pdf-import/import-errors";
 import {
@@ -95,6 +98,18 @@ describe("PDF import domain helpers", () => {
     expect(pdfImportMaxConcurrency()).toBe(2);
     if (previous === undefined) delete process.env.PDF_IMPORT_MAX_CONCURRENCY;
     else process.env.PDF_IMPORT_MAX_CONCURRENCY = previous;
+  });
+
+  it("allows large candidate batches enough time to persist", () => {
+    const previous = process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS;
+    delete process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS;
+    expect(pdfImportPersistenceTimeoutMs()).toBe(120_000);
+    process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS = "240";
+    expect(pdfImportPersistenceTimeoutMs()).toBe(240_000);
+    process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS = "invalid";
+    expect(pdfImportPersistenceTimeoutMs()).toBe(120_000);
+    if (previous === undefined) delete process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS;
+    else process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS = previous;
   });
 
   it("does not treat a root-name collision as a child duplicate", () => {

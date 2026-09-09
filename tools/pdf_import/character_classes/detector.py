@@ -39,6 +39,63 @@ def _page_lines(page: DocumentPageLayout) -> list[dict]:
     return sorted(lines, key=lambda line: (line.get("readingOrder", 10_000), line.get("y", 0), line.get("x", 0)))
 
 
+def _all_page_lines(page: DocumentPageLayout) -> list[dict]:
+    """Return every line, including repeating headers used as chapter boundaries."""
+
+    lines = [line for region in page.regions for line in region.get("lines", []) if line.get("text", "").strip()]
+    return sorted(lines, key=lambda line: (line.get("readingOrder", 10_000), line.get("y", 0), line.get("x", 0)))
+
+
+CHAPTER_HEADING_RE = re.compile(
+    r"^\s*(?:chapter|cap(?:i|[^a-z0-9])tulo)\s+([0-9ivxlcdm]+)\b(.*)$",
+    re.IGNORECASE,
+)
+CLASS_CHAPTER_RE = re.compile(r"\b(?:classes|clases|subclasses|subclases)\b", re.IGNORECASE)
+
+
+def _chapter_headings(page: DocumentPageLayout) -> list[tuple[str, str]]:
+    headings: list[tuple[str, str]] = []
+    for line in _all_page_lines(page):
+        if line.get("role") == "BODY":
+            continue
+        match = CHAPTER_HEADING_RE.match(plain(line.get("text", "")))
+        if match:
+            headings.append((match.group(1).lower(), match.group(2).strip()))
+    return headings
+
+
+def _class_chapter_pages(pages: list[DocumentPageLayout]) -> set[int] | None:
+    """Find an explicit classes chapter and stop at the next chapter.
+
+    Contents pages are ignored because they contain more than one chapter heading.
+    If no explicit chapter exists, callers retain the detector's standalone behavior
+    for supplements and homebrew documents.
+    """
+
+    ordered = sorted(pages, key=lambda value: value.page_number)
+    start_index: int | None = None
+    chapter_number: str | None = None
+    for index, page in enumerate(ordered):
+        headings = _chapter_headings(page)
+        if len(headings) != 1:
+            continue
+        number, title = headings[0]
+        if CLASS_CHAPTER_RE.search(title):
+            start_index = index
+            chapter_number = number
+            break
+    if start_index is None or chapter_number is None:
+        return None
+
+    end_index = len(ordered)
+    for index in range(start_index + 1, len(ordered)):
+        headings = _chapter_headings(ordered[index])
+        if any(number != chapter_number for number, _title in headings):
+            end_index = index
+            break
+    return {page.page_number for page in ordered[start_index:end_index]}
+
+
 def _page_fragments(page: DocumentPageLayout) -> list[dict]:
     result: list[dict] = []
     for region in _useful_regions(page):
@@ -75,7 +132,19 @@ def _heading_index(lines: list[dict], first_anchor: int) -> int:
 def _class_start(lines: list[dict]) -> tuple[int, dict[str, bool]] | None:
     signals = _structural_signals(lines)
     score = sum(signals.values())
-    if not signals.get("hitDice") or score < 3:
+    hit_die_definition = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^\s*(?:hit dice|hit die|dados? de golpe)\s*[:.-]", plain(line.get("text", "")))
+            and (
+                re.search(r"\bper\s+.+?\s+level\b", plain(line.get("text", "")))
+                or re.search(r"\bpor\s+(?:cada\s+)?nivel\s+de\b", plain(line.get("text", "")))
+            )
+        ),
+        None,
+    )
+    if hit_die_definition is None or score < 3:
         return None
     first_anchor = next(
         (
@@ -121,6 +190,34 @@ def _foreign_entry_start(lines: list[dict]) -> bool:
     return spell_fields >= 3 or feat or magic_item
 
 
+def _class_intro_pages(pages: list[DocumentPageLayout]) -> set[int]:
+    """Find title pages immediately followed by a complete class header."""
+
+    ordered = sorted(pages, key=lambda value: value.page_number)
+    result: set[int] = set()
+    for page, following in zip(ordered, ordered[1:]):
+        if following.page_number != page.page_number + 1 or not _class_start(_page_lines(following)):
+            continue
+        lines = _page_lines(page)
+        if not lines:
+            continue
+        title = lines[0].get("text", "").strip()
+        normalized = plain(title)
+        if (
+            title.isupper()
+            and 1 <= len(title.split()) <= 3
+            and normalized
+            and not CHAPTER_HEADING_RE.match(normalized)
+            and not any(
+                anchor in normalized
+                for values in CLASS_SECTION_ANCHORS.values()
+                for anchor in values
+            )
+        ):
+            result.add(page.page_number)
+    return result
+
+
 def _new_candidate(page: DocumentPageLayout, lines: list[dict], signals: dict[str, bool], kind: str) -> dict:
     source_fragments = _page_fragments(page)
     confidences = [line.get("confidence") for line in lines if isinstance(line.get("confidence"), (int, float))]
@@ -161,7 +258,14 @@ class ClassSectionDetector:
         candidates: list[dict] = []
         current: dict | None = None
         state = "OUTSIDE_CLASS"
-        for page in sorted(pages, key=lambda value: value.page_number):
+        chapter_pages = _class_chapter_pages(pages)
+        scoped_pages = (
+            [page for page in pages if page.page_number in chapter_pages]
+            if chapter_pages is not None
+            else pages
+        )
+        intro_pages = _class_intro_pages(scoped_pages)
+        for page in sorted(scoped_pages, key=lambda value: value.page_number):
             lines = _page_lines(page)
             if not lines:
                 continue
@@ -183,6 +287,10 @@ class ClassSectionDetector:
                     "IN_CLASS_FEATURES",
                     "IN_SUBCLASS",
                 ):
+                    if page.page_number in intro_pages:
+                        current = None
+                        state = "OUTSIDE_CLASS"
+                        continue
                     current["forceReview"] = True
                     current["possibleContinuation"] = {
                         "pageNumber": page.page_number,

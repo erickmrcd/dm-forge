@@ -12,6 +12,17 @@ def _normalized_name(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", normalized.lower()).strip()
 
 
+def _subclass_progression_placeholder(value: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:subclass|archetype|path|circle|tradition|domain|oath|"
+            r"subclase|arquetipo|senda|circulo|tradicion|dominio|juramento)\b",
+            value,
+        )
+        and re.search(r"\b(?:feature|trait|rasgo)\b", value)
+    )
+
+
 def validate_character_option(data: dict) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
 
@@ -155,7 +166,7 @@ def validate_character_option(data: dict) -> list[ValidationIssue]:
     class_features = [feature for feature in data.get("features") or [] if not feature.get("excluded")]
     described = {_normalized_name(str(feature.get("name") or "")) for feature in class_features}
     for normalized, feature_levels in progression_features.items():
-        if normalized not in described:
+        if normalized not in described and not _subclass_progression_placeholder(normalized):
             add(
                 "WARNING",
                 f"progression.level.{feature_levels[0]}",

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { slugify } from "@/domain/monster";
 import { resolveAppPaths } from "@/lib/app-paths";
 import { prisma } from "@/lib/prisma";
+import { PDF_CONTENT_TYPES, pdfImportJobPlan } from "./content-types";
 import { queuePdfImportJob } from "./runner";
 import {
   ensurePrivateStorage,
@@ -27,19 +28,15 @@ export const pdfUploadMetadataSchema = z.object({
   publisher: z.string().trim().max(160).optional().default(""),
   ruleset: z.enum(["DND_5E_2014", "DND_5E_2024", "OTHER"]),
   language: z.enum(["AUTO", "ENGLISH", "SPANISH", "ENGLISH_SPANISH"]),
-  contentType: z.enum([
-    "MONSTERS",
-    "SPELLS",
-    "MAGIC_ITEMS",
-    "CHARACTER_CLASSES",
-    "FEATS",
-    "SPECIES",
-    "BACKGROUNDS",
-  ]),
+  contentTypes: z
+    .array(z.enum(PDF_CONTENT_TYPES))
+    .min(1, "Select at least one content type.")
+    .max(PDF_CONTENT_TYPES.length)
+    .transform((values) => [...new Set(values)]),
 });
 
 export type PdfUploadMetadata = z.infer<typeof pdfUploadMetadataSchema>;
-export type PdfContentType = PdfUploadMetadata["contentType"];
+export type { PdfContentType } from "./content-types";
 export type PdfUploadErrorCode =
   | "INVALID_METADATA"
   | "INVALID_PDF"
@@ -61,22 +58,6 @@ export class PdfUploadError extends Error {
     super(message, options);
     this.name = "PdfUploadError";
   }
-}
-
-export function importJobType(value: PdfContentType) {
-  return value === "SPELLS"
-    ? ("SPELL_PDF" as const)
-    : value === "MAGIC_ITEMS"
-      ? ("MAGIC_ITEM_PDF" as const)
-      : value === "CHARACTER_CLASSES"
-        ? ("CHARACTER_CLASS_PDF" as const)
-        : value === "FEATS"
-          ? ("FEAT_PDF" as const)
-          : value === "SPECIES"
-            ? ("SPECIES_PDF" as const)
-            : value === "BACKGROUNDS"
-              ? ("BACKGROUND_PDF" as const)
-              : ("MONSTER_PDF" as const);
 }
 
 function invalidPdf(message = "El archivo no es un PDF válido."): PdfUploadError {
@@ -258,6 +239,7 @@ async function receivePdf(
 export type CompletedPdfUpload = {
   documentId: string;
   importJobId: string;
+  importJobIds: string[];
   storagePath: string;
   sha256: string;
   receivedBytes: number;
@@ -324,19 +306,30 @@ export async function createPrivatePdfImport(
           processingStatus: "STORED",
         },
       });
-      const job = await transaction.importJob.create({
-        data: {
-          sourceDocumentId: document.id,
-          ocrLanguage: metadata.language,
-          type: importJobType(metadata.contentType),
-        },
-      });
-      return { document, job };
+      const jobs: { id: string }[] = [];
+      for (const plan of pdfImportJobPlan(metadata.contentTypes, false)) {
+        const reuseSourceJobId: string | undefined = jobs[0]?.id;
+        jobs.push(
+          await transaction.importJob.create({
+            data: {
+              sourceDocumentId: document.id,
+              ocrLanguage: metadata.language,
+              type: plan.type,
+              reuseExtraction: plan.reuseExtraction,
+              retryOfJobId: reuseSourceJobId,
+            },
+          }),
+        );
+      }
+      return { document, jobs };
     });
-    queuePdfImportJob(result.job.id);
+    const firstJob = result.jobs[0];
+    if (!firstJob) throw new Error("No import jobs were created.");
+    queuePdfImportJob(firstJob.id);
     return {
       documentId: result.document.id,
-      importJobId: result.job.id,
+      importJobId: firstJob.id,
+      importJobIds: result.jobs.map((job) => job.id),
       storagePath,
       sha256: received.sha256,
       receivedBytes: received.receivedBytes,
