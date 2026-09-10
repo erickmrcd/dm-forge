@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from tools.pdf_import.character_classes import ClassSectionDetector, ClassSectionParser
+from tools.pdf_import.character_classes.parser import _flat_progression_is_stronger
 from tools.pdf_import.character_classes.validator import validate_character_option
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.feats import FeatBlockDetector, FeatBlockParser
@@ -135,6 +136,48 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(parsed["progression"][0]["featureNames"], ["Guardian's Mark"])
         self.assertEqual(parsed["progression"][0]["progressionData"], {"Wards": "2"})
         self.assertTrue(all("tableConfidence" in row for row in parsed["progression"]))
+
+    def test_complete_flat_progression_wins_over_shifted_wide_table_geometry(self):
+        geometric = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {"known": str(level)},
+            }
+            for level in range(1, 20)
+        ]
+        flat = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {},
+            }
+            for level in range(1, 21)
+        ]
+        self.assertTrue(_flat_progression_is_stronger(geometric, flat))
+
+    def test_numeric_headers_mark_complete_geometric_progression_as_shifted(self):
+        geometric = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {"2": "3", "3": "2"},
+            }
+            for level in range(1, 21)
+        ]
+        flat = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {},
+            }
+            for level in range(1, 21)
+        ]
+        self.assertTrue(_flat_progression_is_stronger(geometric, flat))
 
     def test_split_spanish_header_and_missing_edge_levels_are_reconstructed(self):
         fragments = [

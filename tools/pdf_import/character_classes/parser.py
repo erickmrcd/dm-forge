@@ -255,6 +255,30 @@ def _flat_progression_recovery(
     return progression, excluded, labels
 
 
+def _flat_progression_is_stronger(geometric: list[dict], flat: list[dict]) -> bool:
+    """Prefer the flat recovery when geometry has demonstrably shifted columns.
+
+    A wide spellcasting table can still look geometrically confident while its
+    narrow headers are read as values.  The flat recovery is only available
+    after finding at least eighteen proficiency-bonus cells, so a complete
+    1-20 recovery is stronger evidence than an incomplete geometric sequence.
+    Multiple numeric custom-column names are another sign that spell-slot
+    values became headers instead of remaining under their real headings.
+    """
+
+    if [row.get("level") for row in flat] != list(range(1, 21)):
+        return False
+    if [row.get("level") for row in geometric] != list(range(1, 21)):
+        return True
+    numeric_headers = {
+        str(header).strip()
+        for row in geometric
+        for header in row.get("progressionData", {})
+        if re.fullmatch(r"\d+", str(header).strip())
+    }
+    return len(numeric_headers) >= 2
+
+
 def _value(line: str, anchors: tuple[str, ...]) -> str:
     normalized = plain(line)
     for anchor in sorted(anchors, key=len, reverse=True):
@@ -982,16 +1006,27 @@ class ClassSectionParser:
         name = _class_name(lines)
         hit_line = next((line for line in lines if any(anchor in plain(line) for anchor in CLASS_SECTION_ANCHORS["hitDice"])), "")
         field = lambda key: next((_value(line, CLASS_SECTION_ANCHORS[key]) for line in lines if _value(line, CLASS_SECTION_ANCHORS[key])), "")
-        progression = _parse_progression(fragments, lines)
+        geometric_progression = _parse_progression(fragments, lines)
         progression_bounds = _progression_table_bounds(fragments)
         flat_progression, flat_excluded, flat_feature_labels = _flat_progression_recovery(fragments)
-        if not progression:
-            progression = flat_progression
-        content_fragments = [
-            fragment
-            for fragment in fragments
-            if _outside_progression_tables(fragment, progression_bounds) and id(fragment) not in flat_excluded
-        ]
+        use_flat_progression = _flat_progression_is_stronger(
+            geometric_progression,
+            flat_progression,
+        )
+        progression = flat_progression if use_flat_progression else geometric_progression
+        if use_flat_progression:
+            # Geometry that shifted the table columns also produces an unsafe
+            # bottom bound, often swallowing real feature prose below it.
+            content_fragments = [
+                fragment for fragment in fragments if id(fragment) not in flat_excluded
+            ]
+        else:
+            content_fragments = [
+                fragment
+                for fragment in fragments
+                if _outside_progression_tables(fragment, progression_bounds)
+                and id(fragment) not in flat_excluded
+            ]
         _initial_subclasses, subclass_fragments = _subclasses(content_fragments, name)
         class_content_fragments = [
             fragment for fragment in content_fragments if id(fragment) not in subclass_fragments

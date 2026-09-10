@@ -5,6 +5,7 @@ import {
   canApprove,
   candidateStatusForValidation,
   isBulkImportable,
+  mergeValidationIssues,
   resolveClassFeatureLevels,
   validateClassCandidate,
   validateFeatCandidateData,
@@ -156,6 +157,31 @@ const issueCodes = (data: CandidateClassData) =>
   validateClassCandidate(data, sourceContext).issues.map((issue) => issue.code);
 
 describe("candidate validation architecture", () => {
+  it("deduplicates worker and application copies of the same field issue", () => {
+    const validation = mergeValidationIssues(
+      [
+        {
+          severity: "WARNING",
+          code: "PROGRESSION_FEATURE_NOT_FOUND",
+          field: "progression.level.2",
+          message: "Progression feature has no detected class feature description.",
+          page: 60,
+        },
+      ],
+      [
+        {
+          severity: "WARNING",
+          code: "PROGRESSION_FEATURE_NOT_FOUND",
+          field: "progression.level.2",
+          message: "Progression feature has no detected description.",
+        },
+      ],
+    );
+
+    expect(validation.issues).toHaveLength(1);
+    expect(validation.issues[0]?.page).toBe(60);
+  });
+
   it("accepts a complete fictional Warden aggregate with granular provenance", () => {
     const validation = validateClassCandidate(warden, sourceContext);
     expect(validation).toMatchObject({ valid: true, issues: [] });

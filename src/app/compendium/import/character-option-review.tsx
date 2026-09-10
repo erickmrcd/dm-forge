@@ -666,7 +666,11 @@ export async function CharacterOptionReview({
                 )}
               </div>
             ) : null}
-            <form action={approveContentCandidateAction.bind(null, selected.id)}>
+            {/* Remount uncontrolled fields when the reviewer selects another candidate. */}
+            <form
+              action={approveContentCandidateAction.bind(null, selected.id)}
+              key={selected.id}
+            >
               <input
                 type="hidden"
                 name="contentType"

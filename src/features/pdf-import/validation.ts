@@ -915,7 +915,9 @@ export function validationFromPersisted(
 export function mergeValidationIssues(...values: unknown[]): ValidationResult {
   const seen = new Set<string>();
   const issues = values.flatMap(validationIssues).filter((issue) => {
-    const key = `${issue.severity}:${issue.code}:${issue.field ?? ""}:${issue.page ?? ""}`;
+    // Worker and application validators can report the same field-level issue,
+    // with only the application-side copy carrying a source page.
+    const key = `${issue.severity}:${issue.code}:${issue.field ?? ""}:${issue.relatedEntityId ?? ""}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
