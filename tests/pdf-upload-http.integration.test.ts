@@ -2,7 +2,7 @@ import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -26,10 +26,16 @@ let privateStorage = "";
 let server: ChildProcess | undefined;
 let serverPort = 0;
 let serverOutput = "";
+let restorableDocumentId = "";
+let restorableJobIds: string[] = [];
+let originalNextEnv = "";
+let originalTsconfig = "";
+const testDistDir = `.next-upload-test-${process.pid}`;
 
 type UploadResponse = {
   documentId: string;
   importJobId: string;
+  importJobIds: string[];
   receivedBytes: number;
   sha256: string;
   maxRssDeltaBytes: number;
@@ -87,6 +93,8 @@ async function startServer(maximumUploadMb: number): Promise<void> {
         MAX_PDF_UPLOAD_MB: String(maximumUploadMb),
         PRIVATE_STORAGE_PATH: privateStorage,
         NEXT_TELEMETRY_DISABLED: "1",
+        NEXT_DIST_DIR: testDistDir,
+        PDF_IMPORT_AUTO_START: "false",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -186,7 +194,11 @@ async function generateSyntheticPdf(
   }
 }
 
-function uploadHeaders(filename: string, title: string): Record<string, string> {
+function uploadHeaders(
+  filename: string,
+  title: string,
+  contentTypes = ["MONSTERS"],
+): Record<string, string> {
   return {
     "Content-Type": "application/pdf",
     "X-DMForge-Filename": encodeURIComponent(filename),
@@ -195,7 +207,7 @@ function uploadHeaders(filename: string, title: string): Record<string, string> 
     "X-DMForge-Publisher": encodeURIComponent("DM Forge fixtures"),
     "X-DMForge-Ruleset": "DND_5E_2014",
     "X-DMForge-Language": "ENGLISH",
-    "X-DMForge-Content-Type": "MONSTERS",
+    "X-DMForge-Content-Types": contentTypes.join(","),
   };
 }
 
@@ -204,9 +216,10 @@ async function uploadFile(
   originalFilename: string,
   title: string,
   includeLength = true,
+  contentTypes = ["MONSTERS"],
 ): Promise<Response> {
   const information = await stat(filename);
-  const headers = uploadHeaders(originalFilename, title);
+  const headers = uploadHeaders(originalFilename, title, contentTypes);
   if (includeLength) headers["Content-Length"] = String(information.size);
   return fetch(`http://127.0.0.1:${serverPort}/api/private-documents/upload`, {
     method: "POST",
@@ -218,7 +231,7 @@ async function uploadFile(
 
 async function remember(response: UploadResponse): Promise<void> {
   documentIds.push(response.documentId);
-  jobIds.push(response.importJobId);
+  jobIds.push(...response.importJobIds);
   const document = await prisma.sourceDocument.findUniqueOrThrow({
     where: { id: response.documentId },
   });
@@ -235,27 +248,6 @@ async function waitForNoParts(): Promise<void> {
     await delay(100);
   }
   throw new Error("A partial upload was not cleaned up.");
-}
-
-async function waitForJobsToReleaseDocuments(): Promise<void> {
-  const activeStatuses = [
-    "QUEUED",
-    "ANALYZING",
-    "EXTRACTING",
-    "OCR",
-    "DETECTING",
-    "PARSING",
-    "VALIDATING",
-  ] as const;
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    const active = await prisma.importJob.count({
-      where: { id: { in: jobIds }, status: { in: [...activeStatuses] } },
-    });
-    if (active === 0) return;
-    await delay(250);
-  }
-  throw new Error("PDF import jobs did not release synthetic documents before cleanup.");
 }
 
 async function abortUpload(title: string): Promise<void> {
@@ -292,6 +284,10 @@ async function abortUpload(title: string): Promise<void> {
 
 describe.sequential("streaming private PDF upload HTTP endpoint", () => {
   beforeAll(async () => {
+    [originalNextEnv, originalTsconfig] = await Promise.all([
+      readFile(path.resolve("next-env.d.ts"), "utf8"),
+      readFile(path.resolve("tsconfig.json"), "utf8"),
+    ]);
     testRoot = await mkdtemp(path.join(tmpdir(), "dm-forge-upload-http-"));
     privateStorage = path.join(testRoot, "private-storage");
     await prisma.$connect();
@@ -300,22 +296,32 @@ describe.sequential("streaming private PDF upload HTTP endpoint", () => {
 
   afterAll(async () => {
     await stopServer();
-    await waitForJobsToReleaseDocuments();
+    await Promise.all([
+      writeFile(path.resolve("next-env.d.ts"), originalNextEnv, "utf8"),
+      writeFile(path.resolve("tsconfig.json"), originalTsconfig, "utf8"),
+    ]);
     await prisma.sourceDocument.deleteMany({ where: { id: { in: documentIds } } });
     await prisma.sourceBook.deleteMany({ where: { id: { in: sourceBookIds } } });
     await Promise.all(storedPaths.map((storedPath) => rm(storedPath, { force: true })));
     await prisma.$disconnect();
     if (testRoot) await rm(testRoot, { recursive: true, force: true });
+    await rm(path.resolve(testDistDir), { recursive: true, force: true });
   }, 60_000);
 
   it("uploads a small PDF and creates SourceDocument and ImportJob after storage", async () => {
     const title = `Small streaming fixture ${suffix}`;
     const fixture = path.join(testRoot, "small.pdf");
     const generated = await generateSyntheticPdf(fixture, 8 * 1024, title);
-    const response = await uploadFile(fixture, "Manual con espacios.pdf", title);
+    const response = await uploadFile(fixture, "Manual con espacios.pdf", title, true, [
+      "MONSTERS",
+      "SPELLS",
+      "FEATS",
+    ]);
     expect(response.status).toBe(201);
     const payload = (await response.json()) as UploadResponse;
     await remember(payload);
+    restorableDocumentId = payload.documentId;
+    restorableJobIds = payload.importJobIds;
     expect(payload).toMatchObject({ receivedBytes: generated.size, sha256: generated.sha256 });
     const document = await prisma.sourceDocument.findUniqueOrThrow({
       where: { id: payload.documentId },
@@ -327,9 +333,67 @@ describe.sequential("streaming private PDF upload HTTP endpoint", () => {
       sha256: generated.sha256,
       fileSize: BigInt(generated.size),
     });
-    expect(document.jobs.some((job) => job.id === payload.importJobId)).toBe(true);
+    expect(payload.importJobIds).toHaveLength(3);
+    expect(document.jobs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "MONSTER_PDF", reuseExtraction: false }),
+        expect.objectContaining({ type: "SPELL_PDF", reuseExtraction: true }),
+        expect.objectContaining({ type: "FEAT_PDF", reuseExtraction: true }),
+      ]),
+    );
+    expect(document.jobs.find((job) => job.id === payload.importJobId)?.retryOfJobId).toBeNull();
+    expect(
+      document.jobs
+        .filter((job) => job.id !== payload.importJobId)
+        .every((job) => job.retryOfJobId === payload.importJobId),
+    ).toBe(true);
     expect((await stat(storedPaths.at(-1)!)).size).toBe(generated.size);
   }, 30_000);
+
+  it("restores a deleted document and replaces its old import history on re-upload", async () => {
+    await prisma.importJob.updateMany({
+      where: { id: { in: restorableJobIds }, status: "QUEUED" },
+      data: { status: "CANCELLED", completedAt: new Date() },
+    });
+    const previous = await prisma.sourceDocument.findUniqueOrThrow({
+      where: { id: restorableDocumentId },
+    });
+    await rm(path.join(privateStorage, ...previous.storagePath.split("/")), { force: true });
+    await prisma.sourceDocument.update({
+      where: { id: restorableDocumentId },
+      data: {
+        processingStatus: "DELETED",
+        deletedAt: new Date(),
+        markdownPath: null,
+      },
+    });
+
+    const fixture = path.join(testRoot, "small.pdf");
+    const response = await uploadFile(
+      fixture,
+      "Manual restaurado.pdf",
+      `Restored streaming fixture ${suffix}`,
+      true,
+      ["CHARACTER_CLASSES", "FEATS"],
+    );
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as UploadResponse;
+    await remember(payload);
+    expect(payload.documentId).toBe(restorableDocumentId);
+    expect(payload.importJobIds).toHaveLength(2);
+    expect(await prisma.importJob.count({ where: { id: { in: restorableJobIds } } })).toBe(0);
+    const restored = await prisma.sourceDocument.findUniqueOrThrow({
+      where: { id: restorableDocumentId },
+      include: { jobs: true },
+    });
+    expect(restored).toMatchObject({
+      deletedAt: null,
+      originalFilename: "Manual restaurado.pdf",
+      processingStatus: "STORED",
+    });
+    expect(restored.jobs).toHaveLength(2);
+    expect((await stat(storedPaths.at(-1)!)).size).toBeGreaterThan(0);
+  }, 60_000);
 
   it("streams a synthetic PDF larger than 100 MiB without retaining the payload in memory", async () => {
     const title = `Large streaming fixture ${suffix}`;

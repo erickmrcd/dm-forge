@@ -103,6 +103,14 @@ class ValidationContractTests(unittest.TestCase):
         )
         self.assertEqual(issue["severity"], "WARNING")
 
+    def test_progression_improvement_can_reference_an_existing_feature(self):
+        candidate = warden_fixture()
+        candidate["progression"][5]["featureNames"] = ["Improvement to Earthen Step"]
+        self.assertNotIn(
+            "PROGRESSION_FEATURE_NOT_FOUND",
+            [issue["code"] for issue in validate_character_option(candidate)],
+        )
+
     def test_strong_feature_level_conflict_is_not_silently_changed(self):
         candidate = warden_fixture()
         candidate["features"][1]["level"] = 7

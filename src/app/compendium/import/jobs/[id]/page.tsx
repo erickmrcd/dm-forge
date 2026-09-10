@@ -7,8 +7,14 @@ import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
 import { documentMarkdownMetadataSchema } from "@/features/pdf-import/markdown-document";
 import { hasJobMarkdownSnapshot } from "@/features/pdf-import/markdown-document";
 import {
+  PDF_CONTENT_TYPES,
+  PDF_CONTENT_TYPE_LABELS,
+  pdfContentTypeForJob,
+} from "@/features/pdf-import/content-types";
+import {
   cancelImportJobAction,
   deleteSourceDocumentAction,
+  purgeSourceDocumentAction,
   reprocessDocumentAction,
   retryImportJobAction,
 } from "../../actions";
@@ -55,7 +61,16 @@ export default async function ImportJobPage({
   const job = await prisma.importJob.findUnique({
     where: { id },
     include: {
-      sourceDocument: { include: { sourceBook: true } },
+      sourceDocument: {
+        include: {
+          sourceBook: true,
+          jobs: {
+            orderBy: { createdAt: "desc" },
+            take: 20,
+            select: { id: true, type: true, status: true, detectedCandidates: true },
+          },
+        },
+      },
       candidates: {
         select: {
           status: true,
@@ -138,6 +153,9 @@ export default async function ImportJobPage({
   ).length;
   const warnings = candidates.reduce((total, item) => total + countIssues(item.warnings), 0);
   const active = activeStatuses.has(job.status);
+  const documentActive = job.sourceDocument.jobs.some((related) =>
+    activeStatuses.has(related.status),
+  );
   const retryable = ["INTERRUPTED", "FAILED", "CANCELLED"].includes(job.status);
   const reusableExtraction = Array.isArray(job.pageMetadata) && job.pageMetadata.length > 0;
   const hasMarkdown = Boolean(job.sourceDocument.markdownPath) && !job.sourceDocument.deletedAt;
@@ -150,7 +168,7 @@ export default async function ImportJobPage({
   const bookTitle = job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title;
   return (
     <>
-      <JobPoller active={active} />
+      <JobPoller active={documentActive} />
       <PageHeader
         eyebrow="Compendium · Import job"
         title={bookTitle}
@@ -180,47 +198,50 @@ export default async function ImportJobPage({
                 {hasJobMarkdown ? "View job Markdown" : "View current Markdown"}
               </Link>
             ) : null}
-            {!active && !job.sourceDocument.deletedAt ? (
-              <form action={reprocessDocumentAction.bind(null, job.sourceDocument.id)}>
-                <select
-                  className="input"
-                  name="contentType"
-                  aria-label="Content to detect"
-                  defaultValue={
-                    job.type === "SPELL_PDF"
-                      ? "SPELLS"
-                      : job.type === "MAGIC_ITEM_PDF"
-                        ? "MAGIC_ITEMS"
-                        : job.type === "CHARACTER_CLASS_PDF"
-                          ? "CHARACTER_CLASSES"
-                          : job.type === "FEAT_PDF"
-                            ? "FEATS"
-                            : job.type === "SPECIES_PDF"
-                              ? "SPECIES"
-                              : job.type === "BACKGROUND_PDF"
-                                ? "BACKGROUNDS"
-                                : "MONSTERS"
-                  }
+            {!documentActive && !job.sourceDocument.deletedAt ? (
+              <details className="content-type-picker">
+                <summary className="button">
+                  <RefreshCw size={14} /> Analyze content
+                </summary>
+                <form
+                  action={reprocessDocumentAction.bind(null, job.sourceDocument.id)}
+                  className="content-type-menu card"
                 >
-                  <option value="MONSTERS">Monsters</option>
-                  <option value="SPELLS">Spells</option>
-                  <option value="MAGIC_ITEMS">Magic Items</option>
-                  <option value="CHARACTER_CLASSES">Classes / Subclasses</option>
-                  <option value="FEATS">Feats</option>
-                  <option value="SPECIES">Species</option>
-                  <option value="BACKGROUNDS">Backgrounds</option>
-                </select>
-                <button className="button" name="mode" type="submit" value="FULL">
-                  <RefreshCw size={14} />{" "}
-                  {hasMarkdown ? "Regenerate Markdown" : "Generate Markdown"}
-                </button>
-                {reusableMarkdown || (!hasMarkdown && reusableExtraction) ? (
-                  <button className="button" name="mode" type="submit" value="REUSE_EXTRACTION">
-                    <RotateCcw size={14} />{" "}
-                    {reusableMarkdown ? "Detect content from Markdown" : "Reuse saved extraction"}
-                  </button>
-                ) : null}
-              </form>
+                  <fieldset className="field">
+                    <legend>Content types</legend>
+                    <div className="content-type-grid">
+                      {PDF_CONTENT_TYPES.map((contentType) => (
+                        <label className="content-type-option" key={contentType}>
+                          <input
+                            defaultChecked={contentType === pdfContentTypeForJob(job.type)}
+                            name="contentTypes"
+                            type="checkbox"
+                            value={contentType}
+                          />
+                          {PDF_CONTENT_TYPE_LABELS[contentType]}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <div className="form-actions">
+                    <button className="button" name="mode" type="submit" value="FULL">
+                      <RefreshCw size={14} />{" "}
+                      {hasMarkdown ? "Regenerate and detect" : "Extract and detect"}
+                    </button>
+                    {reusableMarkdown || (!hasMarkdown && reusableExtraction) ? (
+                      <button
+                        className="button button-primary"
+                        name="mode"
+                        type="submit"
+                        value="REUSE_EXTRACTION"
+                      >
+                        <RotateCcw size={14} />{" "}
+                        {reusableMarkdown ? "Detect from Markdown" : "Reuse extraction"}
+                      </button>
+                    ) : null}
+                  </div>
+                </form>
+              </details>
             ) : null}
             {retryable && !job.sourceDocument.deletedAt ? (
               <form action={retryImportJobAction.bind(null, job.id)}>
@@ -241,6 +262,31 @@ export default async function ImportJobPage({
       />
       {error ? <p className="form-error">{error}</p> : null}
       {job.errorMessage ? <p className="form-error">{job.errorMessage}</p> : null}
+      {job.sourceDocument.jobs.length > 1 ? (
+        <section className="section card">
+          <div className="section-heading">
+            <h2 className="section-title">Analyses for this document</h2>
+            <span className="badge">{job.sourceDocument.jobs.length} jobs</span>
+          </div>
+          <div className="list">
+            {job.sourceDocument.jobs.map((related) => (
+              <Link
+                className={`list-item${related.id === job.id ? " current-list-item" : ""}`}
+                href={`/compendium/import/jobs/${related.id}`}
+                key={related.id}
+              >
+                <span>
+                  <strong>{PDF_CONTENT_TYPE_LABELS[pdfContentTypeForJob(related.type)]}</strong>
+                  <span className="muted small block-text">
+                    {related.detectedCandidates} candidates
+                  </span>
+                </span>
+                <span className="badge">{label(related.status)}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <section className="section card">
         <h2 className="section-title">Private document</h2>
         <dl className="detail-list">
@@ -513,16 +559,29 @@ export default async function ImportJobPage({
           </p>
         )}
       </section>
-      {!active && !job.sourceDocument.deletedAt ? (
+      {!documentActive ? (
         <section className="section danger-zone">
-          <h2 className="section-title">Delete private document</h2>
+          <h2 className="section-title">Document cleanup</h2>
+          {!job.sourceDocument.deletedAt ? (
+            <>
+              <p className="muted small">
+                Delete the private PDF and generated Markdown while retaining the import history and
+                provenance metadata.
+              </p>
+              <form action={deleteSourceDocumentAction.bind(null, job.sourceDocument.id)}>
+                <button className="button button-danger" type="submit">
+                  <Trash2 size={14} /> Delete private document
+                </button>
+              </form>
+            </>
+          ) : null}
           <p className="muted small">
-            Deleting the document removes the private PDF, generated Markdown, and source-page
-            links. Imported Compendium records and provenance metadata remain available.
+            Remove the document record, every analysis and all review candidates. Imported
+            Compendium entries remain available. The same PDF can then be uploaded again.
           </p>
-          <form action={deleteSourceDocumentAction.bind(null, job.sourceDocument.id)}>
+          <form action={purgeSourceDocumentAction.bind(null, job.sourceDocument.id)}>
             <button className="button button-danger" type="submit">
-              <Trash2 size={14} /> Delete private document
+              <Trash2 size={14} /> Remove document and import history
             </button>
           </form>
         </section>

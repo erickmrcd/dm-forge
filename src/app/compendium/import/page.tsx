@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { FileClock } from "lucide-react";
+import { FileClock, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { reconcileStalePdfImportJobs } from "@/features/pdf-import/job-control";
 import { maximumPdfMegabytes } from "@/features/pdf-import/storage";
 import { documentMarkdownMetadataSchema } from "@/features/pdf-import/markdown-document";
 import { prisma } from "@/lib/prisma";
+import { purgeSourceDocumentAction } from "./actions";
 import { UploadForm } from "./upload-form";
 
 export const metadata = { title: "Import private content" };
@@ -20,11 +21,23 @@ export default async function PdfImportPage({
 }) {
   const { error, notice } = await searchParams;
   await reconcileStalePdfImportJobs();
-  const jobs = await prisma.importJob.findMany({
-    include: { sourceDocument: { include: { sourceBook: true } } },
+  const recentJobs = await prisma.importJob.findMany({
+    include: {
+      sourceDocument: {
+        include: { sourceBook: true, _count: { select: { jobs: true } } },
+      },
+    },
     orderBy: { createdAt: "desc" },
-    take: 12,
+    take: 60,
   });
+  const seenDocuments = new Set<string>();
+  const jobs = recentJobs
+    .filter((job) => {
+      if (seenDocuments.has(job.sourceDocumentId)) return false;
+      seenDocuments.add(job.sourceDocumentId);
+      return true;
+    })
+    .slice(0, 12);
   return (
     <>
       <PageHeader
@@ -60,25 +73,39 @@ export default async function PdfImportPage({
                       ? "extraction failed"
                       : "generated";
               return (
-                <Link className="list-item" href={`/compendium/import/jobs/${job.id}`} key={job.id}>
-                  <span>
-                    <strong>
-                      {job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title}
-                    </strong>
-                    <span className="muted small block-text">
-                      {job.type.replace("_PDF", "").replaceAll("_", " ").toLowerCase()} ·{" "}
-                      {job.processedPages} / {job.totalPages || "?"} pages ·{" "}
-                      {job.detectedCandidates} candidates
+                <div className="list-item job-list-item" key={job.id}>
+                  <Link className="job-list-link" href={`/compendium/import/jobs/${job.id}`}>
+                    <span>
+                      <strong>
+                        {job.sourceDocument.sourceBook?.title ?? job.sourceDocument.title}
+                      </strong>
+                      <span className="muted small block-text">
+                        {job.type.replace("_PDF", "").replaceAll("_", " ").toLowerCase()} ·{" "}
+                        {job.processedPages} / {job.totalPages || "?"} pages ·{" "}
+                        {job.detectedCandidates} candidates
+                        {job.sourceDocument._count.jobs > 1
+                          ? ` · ${job.sourceDocument._count.jobs} analyses`
+                          : ""}
+                      </span>
+                      <span className="muted small block-text">
+                        PDF: {job.sourceDocument.deletedAt ? "deleted" : "available"} · Markdown:{" "}
+                        {markdownStatus}
+                      </span>
                     </span>
-                    <span className="muted small block-text">
-                      PDF: {job.sourceDocument.deletedAt ? "deleted" : "available"} · Markdown:{" "}
-                      {markdownStatus}
+                    <span className="badge">
+                      <FileClock size={12} /> {statusLabel(job.status)}
                     </span>
-                  </span>
-                  <span className="badge">
-                    <FileClock size={12} /> {statusLabel(job.status)}
-                  </span>
-                </Link>
+                  </Link>
+                  <form action={purgeSourceDocumentAction.bind(null, job.sourceDocument.id)}>
+                    <button
+                      className="button button-danger button-quiet"
+                      title="Remove the document and all of its import history"
+                      type="submit"
+                    >
+                      <Trash2 size={13} /> Remove
+                    </button>
+                  </form>
+                </div>
               );
             })}
           </div>

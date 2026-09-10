@@ -84,6 +84,7 @@ Para detener Next pulsa Ctrl+C; un runner PDF detached puede continuar: cancela/
 | PDF_PAGE_TIMEOUT_SECONDS                       | No             | 60                               | Mismo default                                 | Timeout por intento OCR, mínimo 5                 |
 | PDF_JOB_TIMEOUT_MINUTES                        | No             | 120                              | Mismo default                                 | Timeout global y referencia de lock               |
 | PDF_IMPORT_MAX_CONCURRENCY                     | No             | 1                                | Mismo default                                 | Trabajos pesados simultáneos                      |
+| PDF_IMPORT_PERSIST_TIMEOUT_SECONDS             | No             | 120                              | Mismo default                                 | Timeout al guardar candidatos detectados          |
 | PDF_IMPORT_STALE_MINUTES                       | No             | 5                                | Mismo default                                 | Heartbeat vencido antes de reconciliar            |
 | PDF_IMPORT_DEBUG                               | No             | false                            | Heredable                                     | Artifacts privados; no exclusivo de dev           |
 | DMFORGE_TESSERACT_EXE                          | No en dev      | Tesseract en PATH                | Launcher fija runtime/tesseract/tesseract.exe | Override real; TESSERACT_PATH no existe           |

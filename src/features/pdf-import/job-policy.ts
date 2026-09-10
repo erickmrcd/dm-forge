@@ -21,3 +21,7 @@ export function pdfImportMaxConcurrency(): number {
 export function pdfImportStaleMinutes(): number {
   return positiveInteger(process.env.PDF_IMPORT_STALE_MINUTES, 5);
 }
+
+export function pdfImportPersistenceTimeoutMs(): number {
+  return positiveInteger(process.env.PDF_IMPORT_PERSIST_TIMEOUT_SECONDS, 120) * 1_000;
+}

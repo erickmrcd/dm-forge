@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from tools.pdf_import.character_classes import ClassSectionDetector, ClassSectionParser
+from tools.pdf_import.character_classes.parser import _flat_progression_is_stronger
 from tools.pdf_import.character_classes.validator import validate_character_option
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.feats import FeatBlockDetector, FeatBlockParser
@@ -136,6 +137,158 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(parsed["progression"][0]["progressionData"], {"Wards": "2"})
         self.assertTrue(all("tableConfidence" in row for row in parsed["progression"]))
 
+    def test_complete_flat_progression_wins_over_shifted_wide_table_geometry(self):
+        geometric = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {"known": str(level)},
+            }
+            for level in range(1, 20)
+        ]
+        flat = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {},
+            }
+            for level in range(1, 21)
+        ]
+        self.assertTrue(_flat_progression_is_stronger(geometric, flat))
+
+    def test_numeric_headers_mark_complete_geometric_progression_as_shifted(self):
+        geometric = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {"2": "3", "3": "2"},
+            }
+            for level in range(1, 21)
+        ]
+        flat = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {},
+            }
+            for level in range(1, 21)
+        ]
+        self.assertTrue(_flat_progression_is_stronger(geometric, flat))
+
+    def test_split_spanish_header_and_missing_edge_levels_are_reconstructed(self):
+        fragments = [
+            {
+                "text": text,
+                "pageNumber": 1,
+                "readingOrder": order,
+                "x": x,
+                "y": y,
+                "width": 80,
+                "height": 11,
+                "regionRole": "MAIN",
+            }
+            for order, (text, x, y) in enumerate(
+                [
+                    ("Nivel", 40, 80),
+                    ("competencia", 95, 80),
+                    ("Rasgos", 170, 80),
+                    ("+2", 95, 100),
+                    ("Furia", 170, 100),
+                    *[
+                        (value, x, 100 + level * 15)
+                        for level in range(2, 20)
+                        for value, x in (
+                            (str(level), 40),
+                            (f"+{2 + (level - 1) // 4}", 95),
+                            (f"Rasgo {level}", 170),
+                        )
+                    ],
+                    ("+6", 95, 400),
+                    ("Campeón Primordial", 170, 400),
+                    ("Dados de Golpe: ldl2 por nivel de bárbaro.", 320, 500),
+                    ("Puntos de Golpe a nivel 1: 12 + Constitución.", 320, 515),
+                    ("Competencias", 320, 530),
+                ]
+            )
+        ]
+        parsed = ClassSectionParser().parse_candidate(
+            {
+                "candidateKind": "CLASS",
+                "sourcePageStart": 1,
+                "sourcePageEnd": 1,
+                "sourceFragments": fragments,
+            }
+        )
+        self.assertEqual([row["level"] for row in parsed["progression"]], list(range(1, 21)))
+        self.assertEqual(parsed["progression"][0]["featureNames"], ["Furia"])
+        self.assertEqual(parsed["progression"][-1]["featureNames"], ["Campeón Primordial"])
+
+    def test_flat_feature_labels_complete_an_inexact_geometry_table(self):
+        main_fragments = [
+            {
+                "text": text,
+                "pageNumber": 1,
+                "readingOrder": order,
+                "x": x,
+                "y": y,
+                "width": 80,
+                "height": 11,
+                "regionRole": "MAIN",
+            }
+            for order, (text, x, y) in enumerate(
+                [
+                    ("Level", 40, 80),
+                    ("Proficiency Bonus", 100, 80),
+                    ("Features", 220, 80),
+                    *[
+                        (value, x, 80 + level * 15)
+                        for level in range(1, 21)
+                        for value, x in (
+                            (str(level), 40),
+                            (f"+{2 + (level - 1) // 4}", 100),
+                            (f"Feature {level}", 220),
+                        )
+                    ],
+                ]
+            )
+        ]
+        secondary_text = [
+            "Hidden Trail",
+            *[str(level) for level in range(1, 21)],
+            "HIDDEN TRAIL",
+            "At level 10, you can conceal the signs of your passage from ordinary trackers.",
+        ]
+        secondary_fragments = [
+            {
+                "text": text,
+                "pageNumber": 1,
+                "readingOrder": order,
+                "x": 500,
+                "y": 500 + order * 12,
+                "width": 240,
+                "height": 11,
+                "regionRole": "SECONDARY",
+            }
+            for order, text in enumerate(secondary_text)
+        ]
+        parsed = ClassSectionParser().parse_candidate(
+            {
+                "candidateKind": "CLASS",
+                "sourcePageStart": 1,
+                "sourcePageEnd": 1,
+                "sourceFragments": main_fragments + secondary_fragments,
+            }
+        )
+        self.assertEqual(len(parsed["progression"]), 20)
+        self.assertIn(
+            ("HIDDEN TRAIL", 10),
+            [(feature["name"], feature["level"]) for feature in parsed["features"]],
+        )
+
     def test_native_line_items_preserve_table_columns_and_rows(self):
         rows = [
             [("Level", 40), ("Proficiency", 110), ("Bonus", 178), ("Features", 270), ("Resource", 450)],
@@ -183,12 +336,63 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(parsed["subclasses"][0]["parentClassName"], "WARDEN")
         self.assertEqual([item["level"] for item in parsed["subclasses"][0]["features"]], [3, 7])
 
+    def test_multiple_subclasses_keep_independent_multipage_branches(self):
+        first_path = """PRIMAL PATHS
+PATH OF EMBERS
+Ember wardens stand watch where the old mountains still breathe smoke.
+EMBER GUARD
+At level 3, you learn to shelter nearby allies from sudden waves of heat.
+"""
+        first_path_continuation = """TR.uco POTENTE
+A pa rtir de nivel 6, your smallest flames can still mark a protected target.
+"""
+        second_path = """PATH OF TIDES
+Tide wardens follow the patient rhythm of rivers and distant seas.
+TIDAL STEP
+At level 3, you can cross shallow water without slowing your movement.
+DEEP CURRENT
+At level l l, you can redirect a current that would move a nearby ally.
+"""
+        _candidate, parsed = self.parse(
+            [
+                page(10, WARDEN_HEADER),
+                page(11, WARDEN_FEATURES),
+                page(12, first_path),
+                page(13, first_path_continuation),
+                page(14, second_path),
+            ]
+        )
+        self.assertEqual(
+            [subclass["name"] for subclass in parsed["subclasses"]],
+            ["PATH OF EMBERS", "PATH OF TIDES"],
+        )
+        self.assertEqual(
+            [(subclass["pageStart"], subclass["pageEnd"]) for subclass in parsed["subclasses"]],
+            [(12, 13), (14, 14)],
+        )
+        self.assertEqual(
+            [[feature["level"] for feature in subclass["features"]] for subclass in parsed["subclasses"]],
+            [[3, 6], [3, 11]],
+        )
+
     def test_two_consecutive_classes_are_not_concatenated(self):
         detected = ClassSectionDetector().detect([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES), page(12, BARD)])
         self.assertEqual(len(detected), 2)
         parsed = [ClassSectionParser().parse_candidate(candidate) for candidate in detected]
         self.assertEqual([item["name"] for item in parsed], ["WARDEN", "BARD"])
         self.assertEqual(detected[0]["sourcePageEnd"], 11)
+
+    def test_next_class_title_page_is_not_an_uncertain_continuation(self):
+        intro = """BARD
+Music and magic shape a bard's calling.
+Their stories inspire companions on every road.
+"""
+        detected = ClassSectionDetector().detect(
+            [page(10, WARDEN_HEADER + "\n" + WARDEN_FEATURES), page(11, intro), page(12, BARD)]
+        )
+        self.assertEqual(len(detected), 2)
+        self.assertEqual(detected[0]["sourcePageEnd"], 10)
+        self.assertIsNone(detected[0]["possibleContinuation"])
 
     def test_two_column_class_layout_preserves_features(self):
         value = DocumentPageLayout(
@@ -249,6 +453,40 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(detected[0]["sourcePageEnd"], 1)
         self.assertEqual(detected[0]["possibleContinuation"]["pageNumber"], 2)
 
+    def test_explicit_classes_chapter_limits_detection(self):
+        contents = """CONTENTS
+CHAPTER 1: CHARACTERS
+CHAPTER 3: CLASSES
+CHAPTER 4: PERSONALITY
+"""
+        false_class = WARDEN_HEADER.replace("WARDEN", "FALSE ENTRY")
+        detected = ClassSectionDetector().detect(
+            [
+                page(1, contents + "\n" + false_class),
+                page(2, false_class),
+                page(3, "CAPÍTULO 3: CLASES\nIntroducción a las clases."),
+                page(4, WARDEN_HEADER),
+                page(5, WARDEN_FEATURES),
+                page(6, "CAPÍTULO 4: PERSONALIDAD Y TRASFONDO\n" + BARD),
+            ]
+        )
+        self.assertEqual(len(detected), 1)
+        self.assertEqual((detected[0]["sourcePageStart"], detected[0]["sourcePageEnd"]), (4, 5))
+        self.assertEqual(ClassSectionParser().parse_candidate(detected[0])["name"], "WARDEN")
+
+    def test_hit_dice_mentions_do_not_start_a_new_class(self):
+        feature_page = """CLASS FEATURES
+Level 2
+RECOVERY
+You can spend Hit Dice to regain hit points after a short rest.
+Proficiencies and equipment remain unchanged.
+"""
+        detected = ClassSectionDetector().detect(
+            [page(1, WARDEN_HEADER), page(2, feature_page), page(3, WARDEN_FEATURES)]
+        )
+        self.assertEqual(len(detected), 1)
+        self.assertEqual((detected[0]["sourcePageStart"], detected[0]["sourcePageEnd"]), (1, 3))
+
     def test_standalone_subclass_detects_parent(self):
         candidate, parsed = self.parse([page(34, SUPPLEMENT)])
         self.assertEqual(candidate["candidateKind"], "SUBCLASS")
@@ -260,6 +498,15 @@ class CharacterClassPipelineTests(unittest.TestCase):
         issues = validate_character_option(parsed)
         self.assertIn("CLASS_PROGRESSION_NOT_DETECTED", [issue["code"] for issue in issues])
         self.assertFalse(any(issue["severity"] == "ERROR" and issue["field"] == "progression" for issue in issues))
+
+    def test_spanish_ocr_hit_die_variants_are_normalized(self):
+        variants = (("ld6", 6), ("ld8", 8), ("ldlO", 10), ("ldl2", 12))
+        for token, expected in variants:
+            with self.subTest(token=token):
+                parsed = ClassSectionParser().parse(
+                    WARDEN_HEADER.replace("Hit Dice: d10 per warden level", f"Dados de Golpe: {token} por nivel de guardián")
+                )
+                self.assertEqual(parsed["hitDie"], expected)
 
     def test_native_multipage_worker_contract(self):
         with tempfile.TemporaryDirectory() as directory:

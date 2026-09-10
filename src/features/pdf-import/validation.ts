@@ -81,6 +81,26 @@ export function normalizeValidationName(value: string): string {
     .trim();
 }
 
+function isSubclassProgressionPlaceholder(value: string): boolean {
+  const normalized = normalizeValidationName(value);
+  return (
+    /\b(feature|trait|rasgo)\b/.test(normalized) &&
+    /\b(subclass|archetype|path|circle|tradition|domain|oath|subclase|arquetipo|senda|circulo|tradicion|dominio|juramento)\b/.test(
+      normalized,
+    )
+  );
+}
+
+function progressionFeatureReferencesDescription(
+  value: string,
+  describedNames: Set<string>,
+): boolean {
+  const match = value.match(/^(?:mejoras? de|improvements? to|improved)\s+(.+)$/);
+  if (!match) return false;
+  const baseName = match[1]?.trim() ?? "";
+  return baseName.length >= 5 && [...describedNames].some((name) => name.includes(baseName));
+}
+
 function commonIssues(context: ValidationContext): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (context.privateImport && (!context.sourceBookId || !context.sourceDocumentId)) {
@@ -528,7 +548,11 @@ export function validateClassCandidate(
     includedClassFeatures.map((feature) => normalizeValidationName(feature.name)).filter(Boolean),
   );
   for (const [name, featureLevels] of progressionFeatures) {
-    if (!describedNames.has(name))
+    if (
+      !describedNames.has(name) &&
+      !isSubclassProgressionPlaceholder(name) &&
+      !progressionFeatureReferencesDescription(name, describedNames)
+    )
       add(
         issues,
         "WARNING",
@@ -891,7 +915,9 @@ export function validationFromPersisted(
 export function mergeValidationIssues(...values: unknown[]): ValidationResult {
   const seen = new Set<string>();
   const issues = values.flatMap(validationIssues).filter((issue) => {
-    const key = `${issue.severity}:${issue.code}:${issue.field ?? ""}:${issue.page ?? ""}`;
+    // Worker and application validators can report the same field-level issue,
+    // with only the application-side copy carrying a source page.
+    const key = `${issue.severity}:${issue.code}:${issue.field ?? ""}:${issue.relatedEntityId ?? ""}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

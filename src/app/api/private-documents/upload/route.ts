@@ -19,6 +19,17 @@ function decodedHeader(request: Request, name: string): string {
   }
 }
 
+function requestedContentTypes(request: Request): string[] {
+  const value =
+    request.headers.get("x-dmforge-content-types") ??
+    request.headers.get("x-dmforge-content-type") ??
+    "";
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 function logUpload(fields: Record<string, unknown>): void {
   console.info(`[pdf-upload] ${JSON.stringify(fields)}`);
 }
@@ -51,7 +62,7 @@ export async function POST(request: Request) {
       publisher: decodedHeader(request, "x-dmforge-publisher"),
       ruleset: request.headers.get("x-dmforge-ruleset"),
       language: request.headers.get("x-dmforge-language"),
-      contentType: request.headers.get("x-dmforge-content-type"),
+      contentTypes: requestedContentTypes(request),
     });
     if (!parsed.success) {
       throw new PdfUploadError(
@@ -73,6 +84,7 @@ export async function POST(request: Request) {
       result: "stored",
       sourceDocumentId: result.documentId,
       importJobId: result.importJobId,
+      importJobIds: result.importJobIds,
       maxRssDeltaBytes: result.maxRssDeltaBytes,
       maxExternalDeltaBytes: result.maxExternalDeltaBytes,
       maxArrayBuffersDeltaBytes: result.maxArrayBuffersDeltaBytes,
@@ -82,6 +94,7 @@ export async function POST(request: Request) {
         uploadId,
         documentId: result.documentId,
         importJobId: result.importJobId,
+        importJobIds: result.importJobIds,
         receivedBytes: result.receivedBytes,
         sha256: result.sha256,
         maxRssDeltaBytes: result.maxRssDeltaBytes,

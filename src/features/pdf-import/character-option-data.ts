@@ -77,9 +77,30 @@ export function candidateClassFromFormData(
   const subclasses = json(formData, "subclassesJson", fallback.subclasses).map(
     (subclass, subclassIndex) => ({
       ...subclass,
+      name: text(formData, `subclass.${subclassIndex}.name`, subclass.name),
+      description:
+        text(formData, `subclass.${subclassIndex}.description`, subclass.description ?? "") || null,
       excluded: formData.get(`subclass.${subclassIndex}.excluded`) === "on",
       features: subclass.features.map((feature, featureIndex) => ({
         ...feature,
+        name: text(
+          formData,
+          `subclass.${subclassIndex}.feature.${featureIndex}.name`,
+          feature.name,
+        ),
+        level:
+          Number(
+            text(
+              formData,
+              `subclass.${subclassIndex}.feature.${featureIndex}.level`,
+              String(feature.level ?? ""),
+            ),
+          ) || null,
+        description: text(
+          formData,
+          `subclass.${subclassIndex}.feature.${featureIndex}.description`,
+          feature.description,
+        ),
         excluded:
           formData.get(`subclass.${subclassIndex}.feature.${featureIndex}.excluded`) === "on",
       })),

@@ -2,6 +2,11 @@
 
 import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
+import {
+  PDF_CONTENT_TYPES,
+  PDF_CONTENT_TYPE_LABELS,
+  type PdfContentType,
+} from "@/features/pdf-import/content-types";
 
 type UploadPhase = "idle" | "uploading" | "finalizing" | "analyzing" | "cancelled" | "error";
 
@@ -15,6 +20,7 @@ type UploadErrorResponse = {
 
 type UploadSuccessResponse = {
   importJobId: string;
+  importJobIds: string[];
   redirectUrl: string;
 };
 
@@ -44,6 +50,7 @@ export function UploadForm({ maximumUploadMb }: { maximumUploadMb: number }) {
   const [totalBytes, setTotalBytes] = useState(0);
   const [error, setError] = useState<string>();
   const [existingJobId, setExistingJobId] = useState<string>();
+  const [selectedContentTypes, setSelectedContentTypes] = useState<PdfContentType[]>(["MONSTERS"]);
   const busy = phase === "uploading" || phase === "finalizing" || phase === "analyzing";
   const percentage = totalBytes ? Math.min(100, Math.round((sentBytes / totalBytes) * 100)) : 0;
 
@@ -65,6 +72,14 @@ export function UploadForm({ maximumUploadMb }: { maximumUploadMb: number }) {
     }
 
     const fields = new FormData(form);
+    const contentTypes = fields
+      .getAll("contentTypes")
+      .filter((value): value is string => typeof value === "string");
+    if (!contentTypes.length) {
+      setPhase("error");
+      setError("Selecciona al menos un tipo de contenido.");
+      return;
+    }
     const xhr = new XMLHttpRequest();
     requestRef.current = xhr;
     setFilename(file.name);
@@ -82,7 +97,7 @@ export function UploadForm({ maximumUploadMb }: { maximumUploadMb: number }) {
     xhr.setRequestHeader("X-DMForge-Publisher", encoded(fields.get("publisher")));
     xhr.setRequestHeader("X-DMForge-Ruleset", String(fields.get("ruleset") ?? ""));
     xhr.setRequestHeader("X-DMForge-Language", String(fields.get("language") ?? ""));
-    xhr.setRequestHeader("X-DMForge-Content-Type", String(fields.get("contentType") ?? ""));
+    xhr.setRequestHeader("X-DMForge-Content-Types", contentTypes.join(","));
 
     xhr.upload.onprogress = (progressEvent) => {
       const total = progressEvent.lengthComputable ? progressEvent.total : file.size;
@@ -129,6 +144,14 @@ export function UploadForm({ maximumUploadMb }: { maximumUploadMb: number }) {
     requestRef.current?.abort();
   }
 
+  function toggleContentType(contentType: PdfContentType) {
+    setSelectedContentTypes((current) =>
+      current.includes(contentType)
+        ? current.filter((item) => item !== contentType)
+        : [...current, contentType],
+    );
+  }
+
   return (
     <form className="card form-card" onSubmit={submit}>
       {error ? (
@@ -155,31 +178,43 @@ export function UploadForm({ maximumUploadMb }: { maximumUploadMb: number }) {
             <span className="muted small">Maximum size: {maximumUploadMb} MB.</span>
           </div>
           <fieldset className="field field-wide">
-            <legend>Content type</legend>
-            <div className="actions">
-              <label>
-                <input name="contentType" type="radio" value="MONSTERS" defaultChecked /> Monsters
-              </label>
-              <label>
-                <input name="contentType" type="radio" value="SPELLS" /> Spells
-              </label>
-              <label>
-                <input name="contentType" type="radio" value="MAGIC_ITEMS" /> Magic Items
-              </label>
-              <label>
-                <input name="contentType" type="radio" value="CHARACTER_CLASSES" /> Classes /
-                Subclasses
-              </label>
-              <label>
-                <input name="contentType" type="radio" value="FEATS" /> Feats
-              </label>
-              <label>
-                <input name="contentType" type="radio" value="SPECIES" /> Species
-              </label>
-              <label>
-                <input name="contentType" type="radio" value="BACKGROUNDS" /> Backgrounds
-              </label>
+            <legend>Content types</legend>
+            <div className="content-type-toolbar">
+              <span className="muted small">Select one or more.</span>
+              <div className="actions">
+                <button
+                  className="button button-quiet"
+                  onClick={() => setSelectedContentTypes([...PDF_CONTENT_TYPES])}
+                  type="button"
+                >
+                  Select all
+                </button>
+                <button
+                  className="button button-quiet"
+                  onClick={() => setSelectedContentTypes([])}
+                  type="button"
+                >
+                  Clear
+                </button>
+              </div>
             </div>
+            <div className="content-type-grid">
+              {PDF_CONTENT_TYPES.map((contentType) => (
+                <label className="content-type-option" key={contentType}>
+                  <input
+                    checked={selectedContentTypes.includes(contentType)}
+                    name="contentTypes"
+                    onChange={() => toggleContentType(contentType)}
+                    type="checkbox"
+                    value={contentType}
+                  />
+                  {PDF_CONTENT_TYPE_LABELS[contentType]}
+                </label>
+              ))}
+            </div>
+            <span className="muted small">
+              The PDF is extracted once. Each selected type gets its own review queue.
+            </span>
           </fieldset>
           <div className="field">
             <label htmlFor="title">Book title</label>
