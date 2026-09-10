@@ -1,0 +1,44 @@
+{
+  "node": {
+    "version": "24.20.0",
+    "url": "https://nodejs.org/dist/v24.20.0/node-v24.20.0-win-x64.zip",
+    "sha256": "6cac9ffbca8f6a47091e4b5c772e0606049c3871cb67d900c0cedde630e545ba"
+  },
+  "postgresql": {
+    "version": "17.11-1",
+    "url": "https://get.enterprisedb.com/postgresql/postgresql-17.11-1-windows-x64-binaries.zip",
+    "sha256": "6eabdf00d2893713b75db4336a23c3fdf505f056e217ec6e2e95d901750cfea3"
+  },
+  "tesseract": {
+    "version": "5.4.0.20240606",
+    "source": "UB Mannheim Windows x64 build",
+    "sourceUrl": "https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.4.0.20240606.exe",
+    "sourceSha256": "c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9",
+    "languages": {
+      "eng": {
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
+        "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+      },
+      "spa": {
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/spa.traineddata",
+        "sha256": "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+      },
+      "osd": {
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/osd.traineddata",
+        "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+      }
+    }
+  },
+  "python": {
+    "version": "3.11.9",
+    "pyinstaller": "6.22.2"
+  },
+  "dotnet": {
+    "sdk": "8.0.302",
+    "runtime": "8.0.6"
+  },
+  "prisma": {
+    "version": "7.10.0",
+    "schemaEngineWindowsSha256": "a63e345d6a1f03205f3045ca3ec601dc149470b1e02b0973ad3a9dc301c2ee47"
+  }
+}

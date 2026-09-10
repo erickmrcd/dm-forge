@@ -8,15 +8,16 @@ export const metadata = { title: "Monsters" };
 
 export default async function MonstersPage() {
   const monsters = await prisma.monster.findMany({
+    where: { sourceType: "HOMEBREW" },
     orderBy: { name: "asc" },
     include: { _count: { select: { encounters: true } } },
   });
   return (
     <>
       <PageHeader
-        eyebrow="Knowledge base"
-        title="Monsters"
-        description="Reusable, original statblocks ready for encounter design and table reference."
+        eyebrow="Homebrew"
+        title="Homebrew monsters"
+        description="Editable original statblocks. SRD creatures live in the read-only Compendium."
         actions={
           <Link className="button button-primary" href="/monsters/new">
             <Plus size={15} /> New monster

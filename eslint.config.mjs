@@ -20,5 +20,14 @@ export default defineConfig([
       ...nextPlugin.configs["core-web-vitals"].rules,
     },
   },
-  globalIgnores([".next/**", "src/generated/**", "coverage/**"]),
+  globalIgnores([
+    ".next/**",
+    ".runtime-cache/**",
+    "dist/**",
+    "packaging/prisma-cli/node_modules/**",
+    ".venv/**",
+    "venv/**",
+    "src/generated/**",
+    "coverage/**",
+  ]),
 ]);

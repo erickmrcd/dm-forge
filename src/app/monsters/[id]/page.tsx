@@ -16,14 +16,18 @@ export default async function MonsterPage({
 }) {
   const { id } = await params;
   const { error } = await searchParams;
-  const monster = await prisma.monster.findUnique({ where: { id } });
+  const monster = await prisma.monster.findFirst({
+    where: { id, sourceType: "HOMEBREW" },
+  });
   if (!monster) notFound();
   return (
     <>
       <PageHeader
         eyebrow="Monster statblock"
         title={monster.name}
-        description={monster.source ? `Source: ${monster.source}` : undefined}
+        description={
+          monster.sourceReference ? `Source: ${monster.sourceReference}` : "User / homebrew content"
+        }
         actions={
           <>
             <Link className="button" href={`/monsters/${id}/edit`}>

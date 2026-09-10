@@ -1,0 +1,9 @@
+{
+  "name": "@dmforge/prisma-runtime",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Production-only Prisma CLI used by the DM Forge launcher.",
+  "dependencies": {
+    "prisma": "7.10.0"
+  }
+}

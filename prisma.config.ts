@@ -1,11 +1,14 @@
-import "dotenv/config";
+import { existsSync } from "node:fs";
 import { defineConfig } from "prisma/config";
 
+if (existsSync(".env")) process.loadEnvFile(".env");
+const packaged = process.env.DMFORGE_PACKAGED === "1";
+
 export default defineConfig({
-  schema: "prisma/schema.prisma",
+  schema: packaged ? "schema.prisma" : "prisma/schema.prisma",
   migrations: {
-    path: "prisma/migrations",
-    seed: "tsx prisma/seed.ts",
+    path: packaged ? "migrations" : "prisma/migrations",
+    seed: packaged ? undefined : "tsx prisma/seed.ts",
   },
   datasource: {
     url:

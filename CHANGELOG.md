@@ -1,0 +1,72 @@
+# Changelog
+
+All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. v0.3.0 remains unreleased.
+
+## [Unreleased]
+
+### Documentation
+
+- Documented the v0.3.7 Source → Markdown Document → Entity boundary, extraction metadata, private inspection, reparse workflow, and focused validation; application version remains 0.3.0 pending the separate packaged release.
+- Added a maintainer documentation index, PostgreSQL/Prisma workflow, testing and smoke checklist, troubleshooting, maintenance and Git guides.
+- Updated development setup and the complete script/environment inventory, including direct Python diagnostic behavior and packaged overrides.
+- Expanded distribution internals and the manual release checklist for the future v0.4.0 packaging milestone.
+- Corrected outdated checkout, worker-log, reset/seed and startup-time descriptions; clarified private data ownership and backup limitations.
+- Recorded v0.3.6 as documentation pending manual review, without changing the application version or publishing a release.
+
+### Fixed
+
+- Added a shared, ruleset-aware candidate validation contract with stable `INFO`, `WARNING`, and blocking `ERROR` diagnostics across every private PDF content type.
+- Revalidated saved manual corrections and final approval data, preserving immutable parser output separately from resumable reviewed data.
+- Hardened complete Class aggregate validation for 1–20 progression gaps and duplicates, feature/progression conflicts, subclass boundaries, and granular source ranges.
+- Prevented high-confidence bulk imports when candidates have blocking validation, low confidence, or a duplicate that requires an explicit decision.
+- Isolated unexpected candidate-validator failures so one malformed candidate no longer aborts persistence of the whole import job.
+- Improved Spanish D&D 5e ability-score grid parsing with native PDF geometry and modifier validation.
+- Improved monster statblock name detection by associating headings with classification, Armor Class, Hit Points, and Speed.
+- Reduced false association with lore, chapter, and unrelated page headings.
+- Preserved word-level geometry for native/OCR class progression and Background tables, including rows whose PDF words share one extracted line.
+- Prevented class table headers from leaking across pages and turning feature level headings into false progression rows.
+- Kept unrelated sidebars and unanchored next-chapter prose out of Class, Species, and Background candidates; ambiguous adjacent pages now remain unjoined for Review.
+- Added parser-only normalization for Unicode minus/dashes, non-breaking spaces, soft hyphens, ligatures, spaced dice tokens, and conservative wrapped-word repair while retaining original source text.
+- Separated parser/extraction confidence from domain validation and surfaced per-field confidence factors across typed Review screens.
+- Prevented same-name root entities from being treated as Subclass/Variant duplicates and stopped ambiguous multi-match duplicates from selecting an arbitrary record.
+- Clamped persisted progress counters to non-negative, page-consistent values and converted unexpected result/persistence failures into diagnosable failed jobs.
+- Recognized suspicious Spanish `CD` outliers alongside English `DC` without silently correcting source values.
+
+### Added
+
+- Canonical private Markdown snapshots generated before entity detection, with page provenance, extraction version, complete/partial/failed outcomes, and page diagnostics.
+- Nullable Markdown metadata on existing source documents, library/job document status, and a private plain-text viewer without destructive backfill.
+- Markdown-based detection/reparse through the existing jobs and adapters, standalone monster Markdown input, and retained legacy extraction-result reuse.
+- Synthetic coverage for Markdown structure, multi-entity parsing, per-page failures, old documents, and reparse without PDF extraction or OCR.
+- Added hierarchical Class import previews, issue-to-editor/source navigation, explicit subentity exclusions, Review queue filters, and error-first prioritization.
+- Added persisted `reviewedData`, common validation issues, and validation timestamps to all private import candidate types.
+- Windows x64 standalone distribution build with a self-contained .NET launcher.
+- Bundled, pinned Node.js, PostgreSQL, PyInstaller PDF worker, Tesseract OCR, and `eng`/`spa`/`osd` language data.
+- Private Local AppData layout, generated PostgreSQL credentials, saved dynamic ports, first-run cluster initialization, production migrations, and idempotent SRD bootstrap.
+- Single-instance, health-gated browser launch, child-process monitoring, clean shutdown, bounded logs, and packaged runtime diagnostics.
+- Distribution structure/cleanliness checks and first-run, second-run, persistence, native-PDF, and scanned-PDF smoke coverage.
+- Windows Sandbox clean-machine validation procedure and expanded third-party runtime notices.
+- Dedicated Node streaming endpoint for large private PDFs, XHR upload progress/cancellation, temporary-file cleanup, inline SHA-256, structured upload errors, and 256 MiB HTTP integration coverage.
+- Bounded retry for transient Windows sharing violations while atomically replacing PDF-worker progress files.
+- Synthetic regression coverage for native table rows, sidebars, false chapter continuations, broken/Unicode tokens, confidence/validation separation, hierarchical duplicate collisions, structured failures, and inconsistent counters.
+
+### Changed
+
+- Private document parsers consume generated Markdown; retained PDF geometry supplements matching text for grids, tables, and provenance without replacing the document representation.
+- Next.js now emits its production standalone server.
+- Application, private-storage, worker, OCR, runtime, and SRD paths resolve through an explicit development/packaged boundary.
+- Packaged import jobs invoke the bundled executable while development continues to invoke the Python source worker.
+- DM Forge version metadata now comes from `package.json` and is surfaced in the launcher, artifact, health response, and UI.
+- Private PDF bytes no longer pass through a Server Action or whole-file `ArrayBuffer`; `MAX_PDF_UPLOAD_MB` now defaults to a configurable 500 MB while ordinary Server Actions remain capped at 2 MB.
+
+### Security
+
+- Packaged HTTP and PostgreSQL listeners bind only to `127.0.0.1`.
+- Packaged database credentials are randomly generated in private user configuration and are not written to program files or logs.
+- Runtime downloads are build-time only and verified against committed SHA-256 hashes.
+
+### Known limitations
+
+- The binaries are not yet code-signed and the external clean-Windows validation remains a release gate.
+- PyMuPDF distribution requires confirmation of AGPL-3.0 compliance or an Artifex commercial license.
+- This version intentionally does not include an installer, updater, or backup/restore UI.

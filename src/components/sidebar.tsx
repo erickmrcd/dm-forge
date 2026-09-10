@@ -3,16 +3,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BookOpen,
   Boxes,
   BrainCircuit,
   Castle,
   Drama,
+  FileUp,
   Hammer,
   Map,
+  PackageSearch,
   Search,
+  ScrollText,
+  ShieldCheck,
   Swords,
+  BookOpen,
+  Gem,
 } from "lucide-react";
+import { DMFORGE_VERSION } from "@/lib/version";
 
 const groups = [
   {
@@ -29,10 +35,20 @@ const groups = [
     ],
   },
   {
-    label: "Knowledge",
+    label: "Compendium",
     items: [
-      { href: "/monsters", label: "Monsters", icon: Boxes },
-      { href: "/npcs", label: "NPCs", icon: BookOpen },
+      { href: "/compendium/monsters", label: "Monsters", icon: Boxes },
+      { href: "/compendium/spells", label: "Spells", icon: BookOpen },
+      { href: "/compendium/magic-items", label: "Magic Items", icon: Gem },
+      { href: "/compendium/classes", label: "Classes", icon: BookOpen },
+      { href: "/compendium/subclasses", label: "Subclasses", icon: ScrollText },
+      { href: "/compendium/feats", label: "Feats", icon: ShieldCheck },
+      { href: "/compendium/species", label: "Species", icon: Drama },
+      { href: "/compendium/backgrounds", label: "Backgrounds", icon: ScrollText },
+      { href: "/compendium/conditions", label: "Conditions", icon: ShieldCheck },
+      { href: "/compendium/equipment", label: "Equipment", icon: PackageSearch },
+      { href: "/compendium/rules", label: "Rules", icon: ScrollText },
+      { href: "/compendium/import", label: "Import", icon: FileUp },
     ],
   },
   {
@@ -73,6 +89,7 @@ export function Sidebar() {
           </div>
         ))}
       </nav>
+      <p className="sidebar-version">DM Forge v{DMFORGE_VERSION}</p>
     </aside>
   );
 }

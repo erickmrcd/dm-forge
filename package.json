@@ -1,6 +1,6 @@
 {
   "name": "dm-forge",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A personal campaign knowledge base and session companion for Dungeon Masters.",
   "packageManager": "pnpm@10.34.5",
@@ -24,16 +24,26 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "db:reset": "prisma migrate reset",
+    "srd:import": "tsx scripts/import-srd.ts",
+    "pdf:check": "python tools/pdf_import/process.py --check",
+    "pdf:test": "python -m unittest discover -s tools/pdf_import/tests -p test_*.py -v",
+    "dist:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dist-windows.ps1",
+    "dist:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dist-check.ps1",
+    "runtime:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/runtime-check.ps1",
+    "dist:smoke": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dist-smoke.ps1",
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@next/env": "16.3.3",
     "@prisma/adapter-pg": "7.10.0",
     "@prisma/client": "7.10.0",
+    "@swc/helpers": "0.5.23",
     "lucide-react": "1.34.0",
     "next": "16.3.3",
     "pg": "8.23.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "styled-jsx": "5.1.6",
     "zod": "4.4.3"
   },
   "devDependencies": {
@@ -46,6 +56,7 @@
     "@types/react-dom": "19.2.3",
     "dotenv": "17.4.2",
     "eslint": "10.9.1",
+    "esbuild": "0.28.2",
     "prettier": "3.9.6",
     "prisma": "7.10.0",
     "tailwindcss": "4.3.3",

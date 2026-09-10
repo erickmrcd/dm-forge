@@ -3,8 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActionState } from "@/components/entity-form";
+import { parseChallengeRating, slugify } from "@/domain/monster";
 import { parseNamedEntries, splitList } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
+import { normalizedMonsterName } from "@/features/pdf-import/monster-data";
 import {
   adventureSchema,
   campaignSchema,
@@ -49,6 +51,10 @@ function parseMap(value: string): Record<string, string> {
 function monsterData(data: ReturnType<typeof monsterSchema.parse>) {
   return {
     ...data,
+    normalizedName: normalizedMonsterName(data.name),
+    subtype: data.subtype || null,
+    armorClassDescription: data.armorClassDescription || null,
+    challengeRatingValue: parseChallengeRating(data.challengeRating),
     savingThrows: parseMap(data.savingThrows),
     skills: parseMap(data.skills),
     damageVulnerabilities: splitList(data.damageVulnerabilities),
@@ -328,7 +334,16 @@ export async function createMonsterAction(
   if (!parsed.success) return { error: issueMessage(parsed.error.issues) };
   let id: string;
   try {
-    id = (await prisma.monster.create({ data: monsterData(parsed.data) })).id;
+    const slug = `${slugify(parsed.data.name) || "monster"}-homebrew-${crypto.randomUUID().slice(0, 8)}`;
+    id = (
+      await prisma.monster.create({
+        data: {
+          ...monsterData(parsed.data),
+          slug,
+          sourceType: "HOMEBREW",
+        },
+      })
+    ).id;
   } catch (error) {
     return { error: databaseMessage(error) };
   }
@@ -344,6 +359,16 @@ export async function updateMonsterAction(
   const parsed = monsterSchema.safeParse(values(formData));
   if (!parsed.success) return { error: issueMessage(parsed.error.issues) };
   try {
+    const monster = await prisma.monster.findUnique({
+      where: { id },
+      select: { sourceType: true },
+    });
+    if (!monster) return { error: "Monster not found." };
+    if (monster.sourceType !== "HOMEBREW") {
+      return {
+        error: "Imported monsters are read-only. Review or reprocess their source instead.",
+      };
+    }
     await prisma.monster.update({ where: { id }, data: monsterData(parsed.data) });
   } catch (error) {
     return { error: databaseMessage(error) };
@@ -353,6 +378,13 @@ export async function updateMonsterAction(
 }
 
 export async function deleteMonsterAction(id: string): Promise<void> {
+  const monster = await prisma.monster.findUnique({
+    where: { id },
+    select: { sourceType: true },
+  });
+  if (monster && monster.sourceType !== "HOMEBREW") {
+    redirect("/compendium/monsters?error=Imported+monsters+are+read-only.");
+  }
   try {
     await prisma.monster.delete({ where: { id } });
   } catch (error) {
