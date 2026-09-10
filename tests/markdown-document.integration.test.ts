@@ -81,7 +81,10 @@ describe.sequential("PDF to Markdown to persisted monster review", () => {
     await processPdfImportJob(job.id);
     const completed = await prisma.importJob.findUniqueOrThrow({
       where: { id: job.id },
-      include: { candidates: true, sourceDocument: true },
+      include: {
+        candidates: { orderBy: { sourcePageStart: "asc" } },
+        sourceDocument: true,
+      },
     });
     expect(completed).toMatchObject({
       status: "REVIEW_REQUIRED",
@@ -125,7 +128,10 @@ describe.sequential("PDF to Markdown to persisted monster review", () => {
     await processPdfImportJob(job.id);
     const reparsed = await prisma.importJob.findUniqueOrThrow({
       where: { id: job.id },
-      include: { candidates: true, sourceDocument: true },
+      include: {
+        candidates: { orderBy: { sourcePageStart: "asc" } },
+        sourceDocument: true,
+      },
     });
     expect(reparsed.status).toBe("REVIEW_REQUIRED");
     expect(reparsed.candidates).toHaveLength(2);

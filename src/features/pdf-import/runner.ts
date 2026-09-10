@@ -884,6 +884,7 @@ export async function runPdfImportQueue(preferredJobId?: string): Promise<void> 
 
 export function queuePdfImportJob(jobId: string): void {
   if (!/^[a-zA-Z0-9_-]+$/.test(jobId)) throw new Error("Invalid import job identifier.");
+  if (process.env.PDF_IMPORT_AUTO_START?.trim().toLowerCase() === "false") return;
   const recordFailure = (error: Error) => recordUnexpectedJobFailure(jobId, error);
 
   if (isPackagedRuntime()) {

@@ -277,7 +277,11 @@ class ClassSectionDetector:
                 state = _section_state(lines)
                 continue
             if current and page.page_number == current["sourcePageEnd"] + 1:
-                if _foreign_entry_start(lines):
+                if chapter_pages is None and _foreign_entry_start(lines):
+                    current = None
+                    state = "OUTSIDE_CLASS"
+                    continue
+                if page.page_number in intro_pages:
                     current = None
                     state = "OUTSIDE_CLASS"
                     continue
@@ -287,9 +291,9 @@ class ClassSectionDetector:
                     "IN_CLASS_FEATURES",
                     "IN_SUBCLASS",
                 ):
-                    if page.page_number in intro_pages:
-                        current = None
-                        state = "OUTSIDE_CLASS"
+                    if chapter_pages is not None:
+                        _append_page(current, page)
+                        state = next_state
                         continue
                     current["forceReview"] = True
                     current["possibleContinuation"] = {

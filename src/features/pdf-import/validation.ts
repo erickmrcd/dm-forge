@@ -91,6 +91,16 @@ function isSubclassProgressionPlaceholder(value: string): boolean {
   );
 }
 
+function progressionFeatureReferencesDescription(
+  value: string,
+  describedNames: Set<string>,
+): boolean {
+  const match = value.match(/^(?:mejoras? de|improvements? to|improved)\s+(.+)$/);
+  if (!match) return false;
+  const baseName = match[1]?.trim() ?? "";
+  return baseName.length >= 5 && [...describedNames].some((name) => name.includes(baseName));
+}
+
 function commonIssues(context: ValidationContext): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (context.privateImport && (!context.sourceBookId || !context.sourceDocumentId)) {
@@ -538,7 +548,11 @@ export function validateClassCandidate(
     includedClassFeatures.map((feature) => normalizeValidationName(feature.name)).filter(Boolean),
   );
   for (const [name, featureLevels] of progressionFeatures) {
-    if (!describedNames.has(name) && !isSubclassProgressionPlaceholder(name))
+    if (
+      !describedNames.has(name) &&
+      !isSubclassProgressionPlaceholder(name) &&
+      !progressionFeatureReferencesDescription(name, describedNames)
+    )
       add(
         issues,
         "WARNING",

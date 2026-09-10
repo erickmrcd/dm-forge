@@ -10,6 +10,45 @@ LEADING_LEVEL_RE = re.compile(r"^\s*(1[0-9]|20|[1-9])(?:st|nd|rd|th|\.?o|\.?er)?
 PB_RE = re.compile(r"(?:\+\s*)?([2-9])\b")
 
 
+def _name_key(value: str) -> str:
+    key = re.sub(r"[^a-z0-9]+", "", plain(value))
+    return key.replace("urigen", "origen")
+
+
+def _singular_key(value: str) -> str:
+    words = re.findall(r"[a-z0-9]+", plain(value))
+    return "".join(word[:-1] if len(word) > 4 and word.endswith("s") else word for word in words)
+
+
+def _document_groups(fragments: list[dict]) -> list[list[dict]]:
+    """Return page regions in physical reading order (left column, then right)."""
+
+    pages: dict[int, dict[str, list[dict]]] = {}
+    for fragment in fragments:
+        page = int(fragment.get("pageNumber", 0))
+        role = str(fragment.get("regionRole", "MAIN"))
+        pages.setdefault(page, {}).setdefault(role, []).append(fragment)
+    result: list[list[dict]] = []
+    role_rank = {"MAIN": 0, "BOXED": 1, "SECONDARY": 2}
+    for page in sorted(pages):
+        groups = list(pages[page].items())
+        groups.sort(
+            key=lambda entry: (
+                role_rank.get(entry[0], 3),
+                min(float(item.get("x", 0)) for item in entry[1]),
+            )
+        )
+        for _role, values in groups:
+            result.append(
+                sorted(values, key=lambda item: (item.get("readingOrder", 0), item.get("y", 0), item.get("x", 0)))
+            )
+    return result
+
+
+def _document_order(fragments: list[dict]) -> list[dict]:
+    return [fragment for group in _document_groups(fragments) for fragment in group]
+
+
 def _header_columns(row: list[dict]) -> list[tuple[str, float]]:
     ordered = [item for item in row if item.get("text", "").strip()]
     normalized = [plain(item["text"]).strip(" .:") for item in ordered]
@@ -115,10 +154,111 @@ def _outside_progression_tables(
     return not (left <= x <= right and top <= y <= bottom)
 
 
+def _flat_progression_recovery(
+    fragments: list[dict],
+) -> tuple[list[dict], set[int], list[str]]:
+    """Recover a 1-20 progression from Markdown-flattened class tables.
+
+    Wide tables sometimes survive PDF extraction as two serialized column
+    regions without usable cell coordinates. The twenty explicit proficiency
+    bonuses still provide strong evidence for the twenty logical level rows.
+    """
+
+    groups = _document_groups(fragments)
+    table_group: list[dict] | None = None
+    table_page: int | None = None
+    pb_positions: list[int] = []
+    for group in groups:
+        opening = " ".join(plain(item.get("text", "")) for item in group[:16])
+        positions = [
+            index
+            for index, item in enumerate(group)
+            if re.fullmatch(r"\s*\+\s*[2-6]\s*", plain(item.get("text", "")))
+        ]
+        structural_header = (
+            any(anchor in opening for anchor in CLASS_TABLE_ANCHORS["proficiencyBonus"])
+            and any(anchor in opening for anchor in CLASS_TABLE_ANCHORS["features"])
+        )
+        if len(positions) >= 18 or (len(positions) >= 16 and structural_header):
+            table_group = group
+            table_page = int(group[0].get("pageNumber", 0))
+            pb_positions = positions
+            break
+    if table_group is None or table_page is None:
+        return [], set(), []
+
+    last_pb = pb_positions[-1]
+    table_end = len(table_group)
+    for index in range(last_pb + 1, len(table_group)):
+        text = table_group[index].get("text", "").strip()
+        normalized = plain(text)
+        if len(text.split()) >= 6 or re.search(r"[.!?]$", normalized):
+            table_end = index
+            break
+
+    excluded = {id(item) for item in table_group[:table_end]}
+    labels = [
+        item.get("text", "").strip()
+        for item in table_group[:table_end]
+        if item.get("text", "").strip()
+        and not re.fullmatch(r"\s*[+\-]?\d+(?:\s*[dD]\s*\d+)?\s*", plain(item.get("text", "")))
+        and not any(
+            anchor in plain(item.get("text", ""))
+            for values in CLASS_TABLE_ANCHORS.values()
+            for anchor in values
+        )
+    ]
+
+    numeric_cell = re.compile(r"^\s*(?:[+\-]?\d+|[+\-]?\d*d\d+|[-—]+)\s*$", re.IGNORECASE)
+    for group in groups:
+        if group is table_group or int(group[0].get("pageNumber", 0)) != table_page:
+            continue
+        numeric_seen = 0
+        boundary = len(group)
+        short_prefix = 0
+        short_table_candidate = all(len(item.get("text", "").split()) <= 8 for item in group[:5])
+        for index, item in enumerate(group):
+            text = item.get("text", "").strip()
+            if numeric_cell.fullmatch(plain(text).replace(" ", "")):
+                numeric_seen += 1
+                short_prefix += 1
+                continue
+            if numeric_seen >= 10 and _heading(text):
+                boundary = index
+                break
+            if len(text.split()) <= 8:
+                short_prefix += 1
+                continue
+            if short_table_candidate and short_prefix >= 8:
+                boundary = index
+                break
+        if numeric_seen >= 10 or (short_table_candidate and short_prefix >= 8):
+            labels.extend(
+                item.get("text", "").strip()
+                for item in group[:boundary]
+                if item.get("text", "").strip()
+                and not numeric_cell.fullmatch(plain(item.get("text", "")).replace(" ", ""))
+            )
+            excluded.update(id(item) for item in group[:boundary])
+
+    progression = [
+        {
+            "level": level,
+            "proficiencyBonus": 2 + (level - 1) // 4,
+            "featureNames": [],
+            "progressionData": {},
+            "sourcePage": table_page,
+            "tableConfidence": 0.72 if len(pb_positions) >= 19 else 0.62,
+        }
+        for level in range(1, 21)
+    ]
+    return progression, excluded, labels
+
+
 def _value(line: str, anchors: tuple[str, ...]) -> str:
     normalized = plain(line)
     for anchor in sorted(anchors, key=len, reverse=True):
-        if normalized.startswith(anchor):
+        if normalized == anchor or re.match(rf"^{re.escape(anchor)}(?:\s|[:.-])", normalized):
             separator = re.search(r"[:\-]", line)
             return line[separator.end() :].strip() if separator else line[len(anchor) :].strip()
     return ""
@@ -327,10 +467,39 @@ def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict
     return progression
 
 
+def _acquisition_level(description_parts: list[str]) -> int | None:
+    opening = plain(" ".join(description_parts[:8]))
+    # Native PDF text occasionally splits letters and reads digit one as a
+    # lowercase L. Repair only the small phrases used to announce feature
+    # acquisition so prose elsewhere remains untouched.
+    opening = re.sub(r"\bpa\s+rtir\b", "partir", opening)
+    opening = re.sub(r"\b(nivel|level)\s+l\s+l\b", r"\1 11", opening)
+    opening = re.sub(r"\b(nivel|level)\s+l(?=\d\b)", r"\1 1", opening)
+    opening = re.sub(r"\b(nivel|level)\s+l\b", r"\1 1", opening)
+    patterns = (
+        r"\b(?:at|starting at|from)\s+(?:class\s+)?level\s*(1[0-9]|20|[1-9])\b",
+        r"\b(?:a partir de|a partir del|desde|a|en|al llegar a|cuando llegas a|para cuando llegas a)\s+(?:el\s+)?nivel\s*(1[0-9]|20|[1-9])\b",
+        r"\bcuando\s+(?:alcanzas|alcances|asciendes|asciendas)\s+(?:a\s+)?(?:(?:el|los)\s+)?nivel(?:es)?\s*(1[0-9]|20|[1-9])\b",
+        r"\buna vez\s+(?:que\s+)?(?:alcanzas|alcances)\s+(?:a\s+)?(?:el\s+)?nivel\s*(1[0-9]|20|[1-9])\b",
+        r"\b(?:upon reaching|when you reach)\s+level\s*(1[0-9]|20|[1-9])\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, opening)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _clean_heading(value: str) -> str:
+    return re.sub(r"(?:\s*[-_—]+\s*)+$", "", value).strip()
+
+
 def _feature_entries(
     fragments: list[dict],
     subclass_mode: bool = False,
     progression: list[dict] | None = None,
+    allowed_feature_labels: list[str] | None = None,
+    default_level: int | None = None,
 ) -> list[dict]:
     progression_levels: dict[str, int] = {}
     for row in progression or []:
@@ -343,12 +512,14 @@ def _feature_entries(
 
     def progression_level(normalized: str) -> int | None:
         normalized_tokens = set(normalized.split())
+        normalized_key = _name_key(normalized)
         matches = [
             level
             for name, level in progression_levels.items()
             if len(normalized) >= 4
             and (
-                normalized in name
+                normalized_key == _name_key(name)
+                or normalized in name
                 or (
                     len(name.split()) >= 2
                     and set(name.split()).issubset(normalized_tokens)
@@ -356,6 +527,31 @@ def _feature_entries(
             )
         ]
         return min(matches) if matches else None
+
+    allowed_values = [
+        part
+        for value in allowed_feature_labels or []
+        for part in [value, *_list(value)]
+    ]
+    allowed_keys = [_name_key(value) for value in allowed_values if _name_key(value)]
+
+    def allowed_by_flat_table(normalized: str) -> bool:
+        key = _name_key(normalized)
+        singular = _singular_key(normalized)
+        words = [word for word in plain(normalized).split() if len(word) > 2]
+        return bool(
+            key
+            and any(
+                key == allowed
+                or singular == _singular_key(allowed)
+                or (
+                    len(words) >= 2
+                    and min(len(key), len(allowed)) >= 10
+                    and (key in allowed or allowed in key)
+                )
+                for allowed in allowed_keys
+            )
+        )
 
     ignored_headings = {
         "class features",
@@ -383,14 +579,32 @@ def _feature_entries(
         while index < len(ordered):
             text = ordered[index]["text"].strip()
             level = _level(text)
-            if level is not None and len(text.split()) <= 4:
+            if (
+                level is not None
+                and len(text.split()) <= 4
+                and re.search(r"\b(?:level|lvl|nivel)\b", plain(text))
+            ):
                 current_level = level
                 index += 1
                 continue
             normalized = plain(text).strip(" .:_-")
             table_level = progression_level(normalized)
+            flat_table_match = allowed_by_flat_table(normalized)
+            spellcasting_alias = (
+                "preparar" in _name_key(normalized)
+                and "lanzarconjuros" in _name_key(normalized)
+                and any("lanzamientodeconjuros" in allowed for allowed in allowed_keys)
+            )
+            flat_table_match = flat_table_match or spellcasting_alias
+            next_level_hint = _acquisition_level(
+                [item["text"].strip() for item in ordered[index + 1 : index + 2]]
+            )
             is_heading = _heading(text) and (
-                text.isupper() or current_level is not None or table_level is not None
+                text.isupper()
+                or current_level is not None
+                or table_level is not None
+                or flat_table_match
+                or (subclass_mode and next_level_hint is not None)
             )
             if not is_heading or normalized in ignored_headings or re.match(
                 r"^(?:chapter|cap(?:i|[^a-z0-9])tulo)\b", normalized
@@ -402,10 +616,28 @@ def _feature_entries(
                 and not subclass_mode
                 and table_level is None
                 and current_level is None
+                and not flat_table_match
             ):
                 index += 1
                 continue
-            if any(anchor in normalized for anchor in SUBCLASS_ANCHORS) and not subclass_mode:
+            key = _name_key(text)
+            if not subclass_mode and key in {
+                "trucos",
+                "cantrips",
+                "espaciosdeconjuro",
+                "spellslots",
+                "puntosdehechiceria",
+                "sorcerypoints",
+                "ysuperiores",
+            }:
+                index += 1
+                continue
+            if subclass_mode and key.startswith(("conjurosdeljuramento", "oathspellsofthe")):
+                index += 1
+                continue
+            if ("pitulo" in key and "clases" in key) or key.startswith(
+                ("principiosde", "tenetsof", "rompertujuramento", "ordenesmonasticas")
+            ):
                 index += 1
                 continue
             description_parts: list[str] = []
@@ -416,20 +648,43 @@ def _feature_entries(
                 next_text = ordered[cursor]["text"].strip()
                 if _level(next_text) is not None and len(next_text.split()) <= 4:
                     break
-                if _heading(next_text) and next_text.isupper() and description_parts:
+                next_normalized = plain(next_text).strip(" .:_-")
+                next_acquisition = _acquisition_level(
+                    [item["text"].strip() for item in ordered[cursor + 1 : cursor + 2]]
+                )
+                if _heading(next_text) and (
+                    next_text.isupper()
+                    or progression_level(next_normalized) is not None
+                    or allowed_by_flat_table(next_normalized)
+                    or (subclass_mode and next_acquisition is not None)
+                ):
                     break
                 description_parts.append(next_text)
                 page_end = int(ordered[cursor]["pageNumber"])
                 cursor += 1
             description = " ".join(description_parts).strip()
-            detected_level = (
-                _level(" ".join(description_parts[:6]))
-                or table_level
-                or current_level
-            )
+            acquisition_level = _acquisition_level(description_parts)
+            if (
+                allowed_keys
+                and not subclass_mode
+                and table_level is None
+                and not flat_table_match
+                and acquisition_level is None
+            ):
+                index += 1
+                continue
+            detected_level = acquisition_level or table_level or current_level
+            has_prose = any(len(part.split()) >= 7 for part in description_parts[:6])
+            if (
+                detected_level is None
+                and (flat_table_match or subclass_mode)
+                and len(key) >= 4
+                and (not subclass_mode or has_prose)
+            ):
+                detected_level = default_level or 1
             if description and detected_level is not None:
                 features.append({
-                    "name": text,
+                    "name": "LANZAMIENTO DE CONJUROS" if spellcasting_alias else _clean_heading(text),
                     "level": detected_level,
                     "description": description,
                     "order": len(features),
@@ -439,7 +694,10 @@ def _feature_entries(
                 index = cursor
                 continue
             index += 1
-    return sorted(features, key=lambda item: (item["pageStart"], item["order"]))
+    unique: dict[str, dict] = {}
+    for feature in features:
+        unique.setdefault(_name_key(feature["name"]), feature)
+    return sorted(unique.values(), key=lambda item: (item["pageStart"], item["order"]))
 
 
 def _subclass_name(lines: list[str]) -> str:
@@ -460,36 +718,156 @@ def _parent_name(lines: list[str]) -> str | None:
     return None
 
 
-def _subclasses(fragments: list[dict], class_name: str) -> list[dict]:
-    ordered = sorted(fragments, key=lambda item: (item["pageNumber"], item["readingOrder"]))
-    starts = [
-        index for index, item in enumerate(ordered)
-        if any(anchor in plain(item["text"]) for anchor in SUBCLASS_ANCHORS) and _heading(item["text"])
-    ]
+def _subclass_family(value: str) -> str | None:
+    key = _name_key(value)
+    normalized = plain(value)
+    checks = (
+        ("path", "sendas" in key and "primord" in key),
+        ("college", "colegios" in key and "rdic" in key),
+        ("patron", "patrones" in key and "sobrenatur" in key),
+        ("domain", "dominios" in key and "divin" in key),
+        ("circle", ("rculos" in key or "circulos" in key) and ("drud" in key or "druid" in key)),
+        ("ranger", "arquetipos" in key and "explorador" in key),
+        ("martial", "arquetipos" in key and "marcial" in key),
+        ("origin", ("rgenes" in key or "rigenes" in key or "origenes" in key) and ("gicos" in key or "magicos" in key)),
+        ("arcane", "tradiciones" in key and "arcan" in key),
+        ("monastic", "tradiciones" in key and "mon" in key),
+        ("oath", bool(re.search(r"\bjuramentos\b", normalized)) and "sagrad" in key),
+        ("roguish", "arquetipos" in key and ("caro" in key or "rogue" in key)),
+        ("path", "primalpaths" in key),
+        ("college", "bardcolleges" in key),
+        ("patron", "otherworldlypatrons" in key),
+        ("domain", "divinedomains" in key),
+        ("circle", "druidcircles" in key),
+        ("ranger", "rangerarchetypes" in key),
+        ("martial", "martialarchetypes" in key),
+        ("origin", "sorcerousorigins" in key),
+        ("arcane", "arcanetraditions" in key),
+        ("monastic", "monastictraditions" in key),
+        ("oath", "sacredoaths" in key),
+        ("roguish", "roguisharchetypes" in key),
+    )
+    return next((family for family, matched in checks if matched), None)
+
+
+def _subclass_container(ordered: list[dict]) -> tuple[int, str, bool] | None:
+    for index, item in enumerate(ordered):
+        text = item.get("text", "").strip()
+        if not _heading(text):
+            continue
+        values = [text]
+        next_text = ordered[index + 1].get("text", "").strip() if index + 1 < len(ordered) else ""
+        if (
+            next_text
+            and _heading(next_text)
+            and (len(text.split()) == 1 or re.match(r"^(?:de|del|of)\b", plain(next_text)))
+        ):
+            values.append(f"{text} {next_text}")
+        for value in values:
+            family = _subclass_family(value)
+            if family:
+                return index, family, False
+    direct_prefixes = (
+        ("path", ("pathof", "sendadel", "sendadela", "sendadelos", "sendadelas")),
+        ("college", ("collegeof", "colegiodel", "colegiodela")),
+        ("domain", ("domainof", "dominiodel", "dominiodela")),
+        ("circle", ("circleof", "crculodel", "crculodela")),
+        ("arcane", ("schoolof", "escuelade")),
+        ("monastic", ("wayof", "caminode")),
+        ("oath", ("oathof", "juramentode")),
+    )
+    for index, item in enumerate(ordered):
+        text = item.get("text", "").strip()
+        key = _name_key(text)
+        if not _heading(text) or not text.isupper():
+            continue
+        for family, prefixes in direct_prefixes:
+            if key.startswith(prefixes):
+                return index, family, True
+    return None
+
+
+def _specific_subclass_title(value: str, family: str, prior_text_key: str) -> bool:
+    if not _heading(value):
+        return False
+    key = _name_key(value)
+    if not key:
+        return False
+    prefixes = {
+        "path": ("sendadel", "sendadela", "sendadelos", "sendadelas", "pathof"),
+        "college": ("colegiodel", "colegiodela", "collegeof"),
+        "domain": ("dominiodel", "dominiodela", "domainof"),
+        "circle": ("crculodel", "crculodela", "circulodel", "circulodela", "circleof"),
+        "arcane": ("escuelade", "schoolof"),
+        "monastic": ("caminode", "wayof"),
+        "oath": ("juramentode", "oathof"),
+    }
+    if family in prefixes:
+        return key.startswith(prefixes[family])
+    if not value.strip().isupper():
+        return False
+    if len(key) < 5 or key not in prior_text_key:
+        return False
+    ignored = (
+        "rasgo",
+        "feature",
+        "arquetipo",
+        "archetype",
+        "origenmgico",
+        "sorcerousorigin",
+        "sobrenaturales",
+        "invocaciones",
+    )
+    return not any(key.startswith(value) for value in ignored)
+
+
+def _subclasses(
+    fragments: list[dict],
+    class_name: str,
+    default_level: int | None = None,
+) -> tuple[list[dict], set[int]]:
+    ordered = _document_order(fragments)
+    container = _subclass_container(ordered)
+    if container is None:
+        return [], set()
+    container_start, family, direct = container
+    prior_text_key = _name_key(" ".join(item.get("text", "") for item in ordered[:container_start]))
+    starts: list[int] = []
+    seen_titles: set[str] = set()
+    for index in range(container_start if direct else container_start + 1, len(ordered)):
+        title = ordered[index].get("text", "")
+        title_key = _name_key(title)
+        if _specific_subclass_title(title, family, prior_text_key) and title_key not in seen_titles:
+            starts.append(index)
+            seen_titles.add(title_key)
+    terminal = next(
+        (
+            index
+            for index in range((starts[-1] + 1) if starts else container_start + 1, len(ordered))
+            if "invocacionessobrenaturales"
+            in _name_key(
+                ordered[index].get("text", "")
+                + (ordered[index + 1].get("text", "") if index + 1 < len(ordered) else "")
+            )
+        ),
+        len(ordered),
+    )
     result: list[dict] = []
     for position, start in enumerate(starts):
-        start_fragment = ordered[start]
-        next_start = starts[position + 1] if position + 1 < len(starts) else None
-        next_fragment = ordered[next_start] if next_start is not None else None
-        section: list[dict] = []
-        for index in range(start, next_start if next_start is not None else len(ordered)):
-            fragment = ordered[index]
-            if int(fragment["pageNumber"]) == int(start_fragment["pageNumber"]):
-                if next_fragment and int(next_fragment["pageNumber"]) > int(start_fragment["pageNumber"]):
-                    if fragment.get("regionRole") != start_fragment.get("regionRole"):
-                        continue
-            elif next_fragment and int(fragment["pageNumber"]) == int(next_fragment["pageNumber"]):
-                if fragment.get("regionRole") != next_fragment.get("regionRole"):
-                    continue
-            section.append(fragment)
-        if not section:
+        next_start = starts[position + 1] if position + 1 < len(starts) else terminal
+        section = ordered[start:next_start]
+        if len(section) < 2:
             continue
         lines = [item["text"] for item in section]
-        name = _subclass_name(lines)
-        features = _feature_entries(section, subclass_mode=True)
+        name = _clean_heading(lines[0])
+        features = _feature_entries(section[1:], subclass_mode=True, default_level=default_level)
         if not name or not features:
             continue
-        first_feature = next((index for index, line in enumerate(lines) if _level(line) is not None), len(lines))
+        first_feature_name = _name_key(features[0]["name"])
+        first_feature = next(
+            (index for index, line in enumerate(lines[1:], 1) if _name_key(line) == first_feature_name),
+            len(lines),
+        )
         result.append({
             "name": name,
             "description": " ".join(lines[1:first_feature]).strip() or None,
@@ -498,7 +876,7 @@ def _subclasses(fragments: list[dict], class_name: str) -> list[dict]:
             "pageStart": int(section[0]["pageNumber"]),
             "pageEnd": int(section[-1]["pageNumber"]),
         })
-    return result
+    return result, {id(item) for item in ordered[container_start:]}
 
 
 def _reconcile_progression_features(progression: list[dict], features: list[dict]) -> None:
@@ -518,6 +896,8 @@ def _reconcile_progression_features(progression: list[dict], features: list[dict
             and not any(
                 normalized
                 and (
+                    _name_key(normalized) == _name_key(name)
+                    or
                     normalized in plain(name).strip(" .:_-")
                     or (
                         len(plain(name).split()) >= 2
@@ -535,12 +915,57 @@ def _reconcile_progression_features(progression: list[dict], features: list[dict
         row["featureNames"] = list(dict.fromkeys([*retained, *exact]))
 
 
+def _subclass_default_level(features: list[dict]) -> int:
+    family_markers = (
+        "senda",
+        "path",
+        "colegio",
+        "college",
+        "patron",
+        "dominio",
+        "domain",
+        "crculo",
+        "circle",
+        "arquetipo",
+        "archetype",
+        "rigen",
+        "origin",
+        "tradicion",
+        "tradition",
+        "juramento",
+        "oath",
+    )
+    levels = [
+        feature["level"]
+        for feature in features
+        if isinstance(feature.get("level"), int)
+        and any(marker in _name_key(feature.get("name", "")) for marker in family_markers)
+    ]
+    return min(levels) if levels else 1
+
+
+def _add_subclass_progression(progression: list[dict], subclasses: list[dict]) -> None:
+    subclass_levels = {
+        feature["level"]
+        for subclass in subclasses
+        for feature in subclass.get("features", [])
+        if isinstance(feature.get("level"), int)
+    }
+    for row in progression:
+        if row.get("level") in subclass_levels and not row.get("featureNames"):
+            row["featureNames"] = ["Rasgo de subclase"]
+
+
 class ClassSectionParser:
     def parse_candidate(self, candidate: dict) -> dict:
         fragments = candidate.get("sourceFragments", [])
         lines = [fragment["text"].strip() for fragment in fragments if fragment.get("text", "").strip()]
         if candidate.get("candidateKind") == "SUBCLASS":
             name = _subclass_name(lines)
+            name_index = next(
+                (index for index, fragment in enumerate(fragments) if fragment.get("text", "").strip() == name),
+                -1,
+            )
             return {
                 "candidateKind": "SUBCLASS",
                 "parentClassName": _parent_name(lines),
@@ -548,7 +973,7 @@ class ClassSectionParser:
                     "name": name,
                     "description": None,
                     "parentClassName": _parent_name(lines),
-                    "features": _feature_entries(fragments, subclass_mode=True),
+                    "features": _feature_entries(fragments[name_index + 1 :], subclass_mode=True),
                     "pageStart": candidate["sourcePageStart"],
                     "pageEnd": candidate["sourcePageEnd"],
                 },
@@ -559,14 +984,31 @@ class ClassSectionParser:
         field = lambda key: next((_value(line, CLASS_SECTION_ANCHORS[key]) for line in lines if _value(line, CLASS_SECTION_ANCHORS[key])), "")
         progression = _parse_progression(fragments, lines)
         progression_bounds = _progression_table_bounds(fragments)
+        flat_progression, flat_excluded, flat_feature_labels = _flat_progression_recovery(fragments)
+        if not progression:
+            progression = flat_progression
         content_fragments = [
             fragment
             for fragment in fragments
-            if _outside_progression_tables(fragment, progression_bounds)
+            if _outside_progression_tables(fragment, progression_bounds) and id(fragment) not in flat_excluded
         ]
-        subclasses = _subclasses(content_fragments, name)
-        class_features = _feature_entries(content_fragments, progression=progression)
+        _initial_subclasses, subclass_fragments = _subclasses(content_fragments, name)
+        class_content_fragments = [
+            fragment for fragment in content_fragments if id(fragment) not in subclass_fragments
+        ]
+        class_features = _feature_entries(
+            class_content_fragments,
+            progression=progression,
+            allowed_feature_labels=flat_feature_labels,
+            default_level=1,
+        )
+        subclasses, _subclass_fragments = _subclasses(
+            content_fragments,
+            name,
+            default_level=_subclass_default_level(class_features),
+        )
         _reconcile_progression_features(progression, class_features)
+        _add_subclass_progression(progression, subclasses)
         return {
             "candidateKind": "CLASS",
             "name": name,

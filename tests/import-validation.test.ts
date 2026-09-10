@@ -189,6 +189,13 @@ describe("candidate validation architecture", () => {
     expect(issueCodes({ ...warden, progression })).not.toContain("PROGRESSION_FEATURE_NOT_FOUND");
   });
 
+  it("accepts progression improvements that reference an existing feature", () => {
+    const progression = warden.progression.map((row) =>
+      row.level === 6 ? { ...row, featureNames: ["Improvement to Earthen Step"] } : row,
+    );
+    expect(issueCodes({ ...warden, progression })).not.toContain("PROGRESSION_FEATURE_NOT_FOUND");
+  });
+
   it("does not overwrite a strong feature-level conflict", () => {
     const features = warden.features.map((feature) =>
       feature.name === "Earthen Step" ? { ...feature, level: 7 } : feature,

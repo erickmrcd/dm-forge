@@ -6,6 +6,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { slugify } from "@/domain/monster";
+import { Prisma } from "@/generated/prisma/client";
 import { resolveAppPaths } from "@/lib/app-paths";
 import { prisma } from "@/lib/prisma";
 import { PDF_CONTENT_TYPES, pdfImportJobPlan } from "./content-types";
@@ -14,6 +15,7 @@ import {
   ensurePrivateStorage,
   maximumPdfBytes,
   maximumPdfMegabytes,
+  removeJobArtifacts,
   sanitizeOriginalFilename,
 } from "./storage";
 
@@ -267,9 +269,12 @@ export async function createPrivatePdfImport(
   try {
     const existing = await prisma.sourceDocument.findUnique({
       where: { sha256: received.sha256 },
-      include: { jobs: { orderBy: { createdAt: "desc" }, take: 1 } },
+      include: {
+        sourceBook: true,
+        jobs: { orderBy: { createdAt: "desc" } },
+      },
     });
-    if (existing) {
+    if (existing && !existing.deletedAt) {
       throw new PdfUploadError("DUPLICATE_DOCUMENT", 409, "Este documento ya se ha importado.", {
         documentId: existing.id,
         existingJobId: existing.jobs[0]?.id,
@@ -280,32 +285,62 @@ export async function createPrivatePdfImport(
     }
     await rename(received.temporaryPath, absolutePath);
     moved = true;
+    if (existing?.deletedAt) {
+      await Promise.all(existing.jobs.map((job) => removeJobArtifacts(job.id)));
+    }
     const suffix = randomUUID().slice(0, 8);
     const result = await prisma.$transaction(async (transaction) => {
-      const book = await transaction.sourceBook.create({
-        data: {
-          slug: `${slugify(metadata.title) || "private-book"}-${suffix}`,
-          title: metadata.title,
-          shortName: metadata.shortName || null,
-          publisher: metadata.publisher || null,
-          ruleset: metadata.ruleset,
-          language: metadata.language,
-          sourceType: "PRIVATE",
-        },
-      });
-      const document = await transaction.sourceDocument.create({
-        data: {
-          sourceBookId: book.id,
-          title: metadata.title,
-          originalFilename: sanitizedFilename,
-          storedFilename,
-          storagePath,
-          sha256: received.sha256,
-          mimeType: "application/pdf",
-          fileSize: BigInt(received.receivedBytes),
-          processingStatus: "STORED",
-        },
-      });
+      const bookData = {
+        title: metadata.title,
+        shortName: metadata.shortName || null,
+        publisher: metadata.publisher || null,
+        ruleset: metadata.ruleset,
+        language: metadata.language,
+      } as const;
+      const book = existing?.sourceBookId
+        ? await transaction.sourceBook.update({
+            where: { id: existing.sourceBookId },
+            data: bookData,
+          })
+        : await transaction.sourceBook.create({
+            data: {
+              ...bookData,
+              slug: `${slugify(metadata.title) || "private-book"}-${suffix}`,
+              sourceType: "PRIVATE",
+            },
+          });
+      const document = existing
+        ? await transaction.sourceDocument.update({
+            where: { id: existing.id },
+            data: {
+              sourceBookId: book.id,
+              title: metadata.title,
+              originalFilename: sanitizedFilename,
+              storedFilename,
+              storagePath,
+              mimeType: "application/pdf",
+              fileSize: BigInt(received.receivedBytes),
+              pageCount: null,
+              processingStatus: "STORED",
+              markdownPath: null,
+              markdownMetadata: Prisma.DbNull,
+              deletedAt: null,
+              jobs: { deleteMany: {} },
+            },
+          })
+        : await transaction.sourceDocument.create({
+            data: {
+              sourceBookId: book.id,
+              title: metadata.title,
+              originalFilename: sanitizedFilename,
+              storedFilename,
+              storagePath,
+              sha256: received.sha256,
+              mimeType: "application/pdf",
+              fileSize: BigInt(received.receivedBytes),
+              processingStatus: "STORED",
+            },
+          });
       const jobs: { id: string }[] = [];
       for (const plan of pdfImportJobPlan(metadata.contentTypes, false)) {
         const reuseSourceJobId: string | undefined = jobs[0]?.id;

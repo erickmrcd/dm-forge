@@ -1,6 +1,7 @@
 import { prisma } from "../../lib/prisma";
 import { ACTIVE_IMPORT_STATUSES, pdfImportStaleMinutes } from "./job-policy";
 import { isReusableDocumentMarkdown } from "./markdown-metadata";
+import { removeJobArtifacts, removePrivateFile } from "./storage";
 
 export async function reconcileStalePdfImportJobs(now = new Date()): Promise<number> {
   const staleBefore = new Date(now.getTime() - pdfImportStaleMinutes() * 60_000);
@@ -61,4 +62,51 @@ export async function createPdfImportRetryJob(previousJobId: string, reuseExtrac
       type: previous.type,
     },
   });
+}
+
+export async function purgePdfSourceDocument(documentId: string): Promise<{
+  removed: boolean;
+  activeJobId?: string;
+}> {
+  const document = await prisma.sourceDocument.findUnique({
+    where: { id: documentId },
+    include: { jobs: { select: { id: true, status: true } } },
+  });
+  if (!document) return { removed: false };
+  const activeJob = document.jobs.find(
+    (job) => job.status === "QUEUED" || ACTIVE_IMPORT_STATUSES.includes(job.status),
+  );
+  if (activeJob || document.processingStatus === "PROCESSING") {
+    return { removed: false, activeJobId: activeJob?.id };
+  }
+
+  if (!document.deletedAt) await removePrivateFile(document.storagePath);
+  await Promise.all(document.jobs.map((job) => removeJobArtifacts(job.id)));
+  await prisma.$transaction(async (transaction) => {
+    await transaction.sourceDocument.delete({ where: { id: document.id } });
+    if (!document.sourceBookId) return;
+    const sourceBook = await transaction.sourceBook.findUnique({
+      where: { id: document.sourceBookId },
+      select: {
+        _count: {
+          select: {
+            documents: true,
+            monsterSources: true,
+            spellSources: true,
+            magicItemSources: true,
+            classSources: true,
+            subclassSources: true,
+            featSources: true,
+            speciesSources: true,
+            variantSources: true,
+            backgroundSources: true,
+          },
+        },
+      },
+    });
+    if (sourceBook && Object.values(sourceBook._count).every((count) => count === 0)) {
+      await transaction.sourceBook.delete({ where: { id: document.sourceBookId } });
+    }
+  });
+  return { removed: true };
 }

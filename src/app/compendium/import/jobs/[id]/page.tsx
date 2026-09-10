@@ -14,6 +14,7 @@ import {
 import {
   cancelImportJobAction,
   deleteSourceDocumentAction,
+  purgeSourceDocumentAction,
   reprocessDocumentAction,
   retryImportJobAction,
 } from "../../actions";
@@ -558,16 +559,29 @@ export default async function ImportJobPage({
           </p>
         )}
       </section>
-      {!documentActive && !job.sourceDocument.deletedAt ? (
+      {!documentActive ? (
         <section className="section danger-zone">
-          <h2 className="section-title">Delete private document</h2>
+          <h2 className="section-title">Document cleanup</h2>
+          {!job.sourceDocument.deletedAt ? (
+            <>
+              <p className="muted small">
+                Delete the private PDF and generated Markdown while retaining the import history and
+                provenance metadata.
+              </p>
+              <form action={deleteSourceDocumentAction.bind(null, job.sourceDocument.id)}>
+                <button className="button button-danger" type="submit">
+                  <Trash2 size={14} /> Delete private document
+                </button>
+              </form>
+            </>
+          ) : null}
           <p className="muted small">
-            Deleting the document removes the private PDF, generated Markdown, and source-page
-            links. Imported Compendium records and provenance metadata remain available.
+            Remove the document record, every analysis and all review candidates. Imported
+            Compendium entries remain available. The same PDF can then be uploaded again.
           </p>
-          <form action={deleteSourceDocumentAction.bind(null, job.sourceDocument.id)}>
+          <form action={purgeSourceDocumentAction.bind(null, job.sourceDocument.id)}>
             <button className="button button-danger" type="submit">
-              <Trash2 size={14} /> Delete private document
+              <Trash2 size={14} /> Remove document and import history
             </button>
           </form>
         </section>

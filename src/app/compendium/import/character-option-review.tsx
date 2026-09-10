@@ -48,6 +48,9 @@ function FeatureEditor({
   features,
   sourceDocumentId,
   sourceTarget,
+  namePrefix = "feature",
+  label = "Features",
+  sectionId = "class-features-section",
 }: {
   features: Array<{
     name: string;
@@ -59,56 +62,62 @@ function FeatureEditor({
   }>;
   sourceDocumentId: string;
   sourceTarget: string;
+  namePrefix?: string;
+  label?: string;
+  sectionId?: string;
 }) {
   return (
-    <div className="field field-wide" id="class-features-section">
-      <label>Features</label>
+    <div className="field field-wide" id={sectionId}>
+      <label>{label}</label>
       <div className="hierarchy-list">
-        {features.map((feature, index) => (
-          <fieldset className="nested-card" key={`${feature.name}-${index}`}>
-            <legend>
-              Feature {index + 1} · source p. {feature.pageStart ?? "?"}
-              {feature.pageEnd && feature.pageEnd !== feature.pageStart
-                ? `–${feature.pageEnd}`
-                : ""}
-              {feature.pageStart ? (
-                <a
-                  className="source-jump"
-                  href={`/api/source-documents/${sourceDocumentId}#page=${feature.pageStart}`}
-                  target={sourceTarget}
-                >
-                  View source
-                </a>
-              ) : null}
-            </legend>
-            <div className="form-grid">
-              <Field label="Name" name={`feature.${index}.name`} value={feature.name} />
-              <Field
-                label="Level"
-                name={`feature.${index}.level`}
-                value={feature.level}
-                type="number"
-              />
-              <div className="field field-wide">
-                <label htmlFor={`feature.${index}.description`}>Description</label>
-                <textarea
-                  className="input"
-                  id={`feature.${index}.description`}
-                  name={`feature.${index}.description`}
-                  defaultValue={feature.description}
+        {features.map((feature, index) => {
+          const featureName = `${namePrefix}.${index}`;
+          return (
+            <fieldset className="nested-card" key={`${feature.name}-${index}`}>
+              <legend>
+                Feature {index + 1} · source p. {feature.pageStart ?? "?"}
+                {feature.pageEnd && feature.pageEnd !== feature.pageStart
+                  ? `–${feature.pageEnd}`
+                  : ""}
+                {feature.pageStart ? (
+                  <a
+                    className="source-jump"
+                    href={`/api/source-documents/${sourceDocumentId}#page=${feature.pageStart}`}
+                    target={sourceTarget}
+                  >
+                    View source
+                  </a>
+                ) : null}
+              </legend>
+              <div className="form-grid">
+                <Field label="Name" name={`${featureName}.name`} value={feature.name} />
+                <Field
+                  label="Level"
+                  name={`${featureName}.level`}
+                  value={feature.level}
+                  type="number"
                 />
+                <div className="field field-wide">
+                  <label htmlFor={`${featureName}.description`}>Description</label>
+                  <textarea
+                    className="input"
+                    id={`${featureName}.description`}
+                    name={`${featureName}.description`}
+                    defaultValue={feature.description}
+                  />
+                </div>
+                <label className="field field-wide checkbox-field">
+                  <input
+                    type="checkbox"
+                    name={`${featureName}.excluded`}
+                    defaultChecked={feature.excluded}
+                  />
+                  Exclude from import
+                </label>
               </div>
-              <label className="field field-wide checkbox-field">
-                <input
-                  type="checkbox"
-                  name={`feature.${index}.excluded`}
-                  defaultChecked={feature.excluded}
-                />
-                Exclude from import
-              </label>
-            </div>
-          </fieldset>
-        ))}
+            </fieldset>
+          );
+        })}
       </div>
     </div>
   );
@@ -276,13 +285,51 @@ function ClassEditor({
         sourceTarget={sourceTarget}
       />
       <div className="field field-wide" id="subclasses-section">
-        <label htmlFor="subclassesJson">Detected subclasses (structured JSON)</label>
-        <textarea
-          className="input json-editor"
+        <label>Detected subclasses</label>
+        <input
+          type="hidden"
           id="subclassesJson"
           name="subclassesJson"
           defaultValue={JSON.stringify(data.subclasses, null, 2)}
         />
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Subclass</th>
+                <th>Pages</th>
+                <th>Features</th>
+                <th>Exclude</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.subclasses.map((subclass, subclassIndex) => (
+                <tr key={`${subclass.name}-summary-${subclassIndex}`}>
+                  <td>{subclass.name || `Subclass ${subclassIndex + 1}`}</td>
+                  <td>
+                    <a
+                      className="source-jump"
+                      href={`/api/source-documents/${sourceDocumentId}#page=${subclass.pageStart}`}
+                      target={sourceTarget}
+                    >
+                      {subclass.pageStart}
+                      {subclass.pageEnd !== subclass.pageStart ? `–${subclass.pageEnd}` : ""}
+                    </a>
+                  </td>
+                  <td>{subclass.features.length}</td>
+                  <td>
+                    <input
+                      aria-label={`Exclude ${subclass.name || `subclass ${subclassIndex + 1}`}`}
+                      type="checkbox"
+                      name={`subclass.${subclassIndex}.excluded`}
+                      defaultChecked={subclass.excluded}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <div className="hierarchy-list">
           {data.subclasses.map((subclass, subclassIndex) => (
             <details className="nested-card" key={`${subclass.name}-${subclassIndex}`} open>
@@ -297,37 +344,30 @@ function ClassEditor({
               >
                 View subclass source
               </a>
-              <label className="checkbox-field">
-                <input
-                  type="checkbox"
-                  name={`subclass.${subclassIndex}.excluded`}
-                  defaultChecked={subclass.excluded}
+              <div className="form-grid">
+                <Field
+                  label="Subclass name"
+                  name={`subclass.${subclassIndex}.name`}
+                  value={subclass.name}
                 />
-                Exclude subclass from import
-              </label>
-              {subclass.features.map((feature, featureIndex) => (
-                <label
-                  className="subentity-row checkbox-field"
-                  key={`${feature.name}-${featureIndex}`}
-                >
-                  <input
-                    type="checkbox"
-                    name={`subclass.${subclassIndex}.feature.${featureIndex}.excluded`}
-                    defaultChecked={feature.excluded}
+                <div className="field field-wide">
+                  <label htmlFor={`subclass.${subclassIndex}.description`}>Description</label>
+                  <textarea
+                    className="input"
+                    id={`subclass.${subclassIndex}.description`}
+                    name={`subclass.${subclassIndex}.description`}
+                    defaultValue={subclass.description ?? ""}
                   />
-                  Exclude {feature.name || `feature ${featureIndex + 1}`} (level{" "}
-                  {feature.level ?? "?"})
-                  {feature.pageStart ? (
-                    <a
-                      className="source-jump"
-                      href={`/api/source-documents/${sourceDocumentId}#page=${feature.pageStart}`}
-                      target={sourceTarget}
-                    >
-                      View p. {feature.pageStart}
-                    </a>
-                  ) : null}
-                </label>
-              ))}
+                </div>
+                <FeatureEditor
+                  features={subclass.features}
+                  sourceDocumentId={sourceDocumentId}
+                  sourceTarget={sourceTarget}
+                  namePrefix={`subclass.${subclassIndex}.feature`}
+                  label="Subclass features"
+                  sectionId={`subclass-${subclassIndex}-features`}
+                />
+              </div>
             </details>
           ))}
         </div>

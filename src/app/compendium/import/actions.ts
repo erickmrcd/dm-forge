@@ -42,7 +42,7 @@ import {
   importMagicItemCandidate,
   importSpellCandidate,
 } from "@/features/pdf-import/content-candidate-importer";
-import { createPdfImportRetryJob } from "@/features/pdf-import/job-control";
+import { createPdfImportRetryJob, purgePdfSourceDocument } from "@/features/pdf-import/job-control";
 import { queuePdfImportJob } from "@/features/pdf-import/runner";
 import { removeJobArtifacts, removePrivateFile } from "@/features/pdf-import/storage";
 import {
@@ -458,6 +458,23 @@ export async function deleteSourceDocumentAction(documentId: string): Promise<vo
   revalidatePath("/compendium/import");
   redirect(
     "/compendium/import?notice=The+private+PDF+and+generated+Markdown+were+deleted.+Imported+Compendium+entries+were+preserved.",
+  );
+}
+
+export async function purgeSourceDocumentAction(documentId: string): Promise<void> {
+  const result = await purgePdfSourceDocument(documentId);
+  if (result.activeJobId) {
+    redirect(
+      `/compendium/import/jobs/${result.activeJobId}?error=Wait+for+processing+to+finish+before+removing+the+import+history.`,
+    );
+  }
+  if (!result.removed)
+    redirect(
+      "/compendium/import?error=The+document+is+still+being+processed+and+could+not+be+removed.",
+    );
+  revalidatePath("/compendium/import");
+  redirect(
+    "/compendium/import?notice=The+document+and+its+import+history+were+removed.+You+can+upload+the+same+PDF+again.",
   );
 }
 

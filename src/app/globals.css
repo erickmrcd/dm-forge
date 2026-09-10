@@ -357,6 +357,19 @@ a {
   background: var(--panel-raised);
 }
 
+.job-list-item {
+  padding-right: 0.7rem;
+}
+
+.job-list-link {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
 .list-index {
   display: inline-grid;
   width: 1.7rem;
