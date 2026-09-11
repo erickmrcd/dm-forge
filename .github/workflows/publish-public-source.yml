@@ -1,0 +1,141 @@
+name: Publish public source snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag que se publicará, por ejemplo v0.4.0"
+        required: true
+        type: string
+      confirmation:
+        description: "Escribe PUBLISH para confirmar"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-public-source
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate request
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [[ "$CONFIRMATION" != "PUBLISH" ]]; then
+            echo "::error::La confirmación debe ser PUBLISH"
+            exit 1
+          fi
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::El tag debe tener formato vX.Y.Z"
+            exit 1
+          fi
+
+      - name: Checkout exact private tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          path: source
+          persist-credentials: false
+
+      - name: Validate release source
+        working-directory: source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          git describe --tags --exact-match HEAD
+
+          EXPECTED_VERSION="${RELEASE_TAG#v}"
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+
+          if [[ "$PACKAGE_VERSION" != "$EXPECTED_VERSION" ]]; then
+            echo "::error::package.json declara $PACKAGE_VERSION, pero el tag es $RELEASE_TAG"
+            exit 1
+          fi
+
+          if [[ ! -f LICENSE ]]; then
+            echo "::error::Falta LICENSE en el código publicado"
+            exit 1
+          fi
+
+          if ! grep -qi "GNU AFFERO GENERAL PUBLIC LICENSE" LICENSE; then
+            echo "::error::LICENSE no parece contener AGPL-3.0"
+            exit 1
+          fi
+
+          FORBIDDEN_FILES="$(
+            git ls-files |
+            grep -Ei \
+            '(^|/)\.env($|\.(local|production|development|test)$)|(^|/)storage/private/|(^|/)dist/|(^|/)\.runtime-cache/|\.(pdf|log|sqlite|sqlite3|db|pem|key|pfx|p12)$' ||
+            true
+          )"
+
+          if [[ -n "$FORBIDDEN_FILES" ]]; then
+            echo "::error::Hay archivos que no deben publicarse:"
+            echo "$FORBIDDEN_FILES"
+            exit 1
+          fi
+
+      - name: Checkout public repository
+        uses: actions/checkout@v7
+        with:
+          repository: erickmrcd/dm-forge-public
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          path: public
+
+      - name: Reject existing public tag
+        working-directory: public
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if git ls-remote --exit-code --tags origin \
+            "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::El tag $RELEASE_TAG ya existe públicamente"
+            exit 1
+          fi
+
+      - name: Copy exact source snapshot
+        shell: bash
+        run: |
+          rsync -a --delete \
+            --exclude=".git/" \
+            source/ public/
+
+      - name: Commit and publish
+        working-directory: public
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add --all
+
+          if git diff --cached --quiet; then
+            echo "::error::No hay cambios que publicar"
+            exit 1
+          fi
+
+          git commit -m "release: publish $RELEASE_TAG"
+          git tag -a "$RELEASE_TAG" -m "DM Forge $RELEASE_TAG"
+
+          git push --atomic origin \
+            HEAD:main \
+            "refs/tags/$RELEASE_TAG"
