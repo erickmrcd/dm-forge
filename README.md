@@ -2,7 +2,7 @@
 
 DM Forge es una aplicación web local para Dungeon Masters de D&D 5e. Organiza campañas, aventuras, capítulos, escenas, PNJ, encuentros, puzles y monstruos propios, y ofrece un compendio de consulta con contenido SRD 5.1 e importaciones privadas revisables desde PDF.
 
-El milestone **v0.3.6** es documental dentro de la estabilización v0.3.x. La versión declarada sigue siendo **0.3.0**, no publicada según el changelog. El próximo empaquetado formal se reserva para **v0.4.0**. El repositorio contiene el proceso para crear una carpeta portable para Windows x64, pero no incluye un ejecutable ni un instalador ya generado.
+La versión de desarrollo declarada es **v0.3.8**. Conserva la semántica de encabezados Markdown durante la importación y añade diagnóstico de detección para clases y especies, sin cambiar todavía sus criterios. Las correcciones específicas quedan previstas para v0.3.9 y v0.3.10. El próximo empaquetado formal se reserva para **v0.4.0**: este repositorio contiene el proceso para crear una carpeta portable para Windows x64, pero no incluye un ejecutable ni un instalador ya generado.
 
 ## Qué se puede hacer hoy
 

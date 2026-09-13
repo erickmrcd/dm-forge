@@ -128,6 +128,16 @@ class CharacterClassPipelineTests(unittest.TestCase):
         self.assertEqual(parsed["savingThrowProficiencies"], ["Strength", "Wisdom"])
         self.assertIn("Light armor", parsed["armorProficiencies"])
 
+    def test_discarded_class_page_exposes_stable_diagnostics(self):
+        detector = ClassSectionDetector()
+        detected = detector.detect([page(1, WARDEN_HEADER.replace("Hit Dice: d10 per warden level", "Hit Dice: d10"))])
+        self.assertEqual(detected, [])
+        self.assertEqual(detector.diagnostics[0]["pageNumber"], 1)
+        self.assertEqual(detector.diagnostics[0]["contentType"], "CHARACTER_CLASSES")
+        self.assertFalse(detector.diagnostics[0]["matched"])
+        self.assertTrue(detector.diagnostics[0]["signals"]["proficiencies"])
+        self.assertIn("CLASS_HIT_DIE_DEFINITION_MISSING", detector.diagnostics[0]["reasonCodes"])
+
     def test_progression_levels_pb_features_and_custom_column(self):
         header = WARDEN_HEADER.split("Level Proficiency Bonus", 1)[0]
         _candidate, parsed = self.parse([page(1, header), progression_page(2)])

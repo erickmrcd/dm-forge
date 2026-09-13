@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. v0.3.0 remains unreleased.
+All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.8; no distribution artifact has been produced for it.
 
 ## [Unreleased]
 
@@ -15,6 +15,9 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Fixed
 
+- Preserved ATX heading levels 1–6 when rebuilding detector pages from generated or manually corrected Markdown, with or without matching PDF geometry.
+- Propagated Markdown heading, entry, table-cell, and source-offset semantics into compact candidate source fragments while retaining legacy-document compatibility.
+- Added page-level Class and Species detection diagnostics with stable reason codes to private `debug/detected-regions.json`; candidate thresholds remain unchanged for the planned v0.3.9 and v0.3.10 fixes.
 - Added a shared, ruleset-aware candidate validation contract with stable `INFO`, `WARNING`, and blocking `ERROR` diagnostics across every private PDF content type.
 - Revalidated saved manual corrections and final approval data, preserving immutable parser output separately from resumable reviewed data.
 - Hardened complete Class aggregate validation for 1–20 progression gaps and duplicates, feature/progression conflicts, subclass boundaries, and granular source ranges.

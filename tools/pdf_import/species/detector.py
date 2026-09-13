@@ -139,18 +139,57 @@ def _append(candidate: dict, page: DocumentPageLayout) -> None:
 class SpeciesSectionDetector:
     """Stateful 2-8 page Species/Race and standalone Variant detector."""
 
+    def __init__(self) -> None:
+        self._diagnostics: list[dict] = []
+
+    @property
+    def diagnostics(self) -> list[dict]:
+        return [
+            {
+                **diagnostic,
+                "signals": dict(diagnostic["signals"]),
+                "reasonCodes": list(diagnostic["reasonCodes"]),
+            }
+            for diagnostic in self._diagnostics
+        ]
+
+    def _record(self, page: DocumentPageLayout, matched: bool, signals: dict[str, bool], reasons: list[str]) -> None:
+        self._diagnostics.append(
+            {
+                "pageNumber": page.page_number,
+                "contentType": "SPECIES",
+                "matched": matched,
+                "signals": signals,
+                "reasonCodes": reasons,
+            }
+        )
+
     def detect(self, pages: list[DocumentPageLayout]) -> list[dict]:
+        self._diagnostics = []
         candidates: list[dict] = []
         current: dict | None = None
         for page in sorted(pages, key=lambda value: value.page_number):
             lines = _lines(page)
+            signals = _signals(lines)
+            standalone = _standalone_variant(lines)
+            diagnostic_signals = {
+                **signals,
+                "standaloneVariant": standalone,
+                "variantParent": _variant_parent(lines),
+            }
             if not lines:
+                self._record(
+                    page,
+                    False,
+                    diagnostic_signals,
+                    ["SPECIES_ENTITY_SIGNAL_MISSING", "SPECIES_CORE_SIGNALS_INSUFFICIENT"],
+                )
                 continue
             start = _start(lines)
-            standalone = _standalone_variant(lines)
             if start:
                 current = _candidate(page, lines, start, "SPECIES")
                 candidates.append(current)
+                self._record(page, True, diagnostic_signals, [])
                 continue
             if standalone:
                 if (
@@ -159,6 +198,7 @@ class SpeciesSectionDetector:
                     and not _variant_parent(lines)
                 ):
                     _append(current, page)
+                    self._record(page, True, diagnostic_signals, [])
                     continue
                 signals = {
                     "variant": True,
@@ -167,15 +207,19 @@ class SpeciesSectionDetector:
                 }
                 current = _candidate(page, lines, signals, "VARIANT")
                 candidates.append(current)
+                self._record(page, True, diagnostic_signals, [])
                 continue
+            adjacent = bool(current and page.page_number == current["sourcePageEnd"] + 1)
+            within_page_limit = bool(current and current["sourcePageEnd"] - current["sourcePageStart"] < 7)
+            foreign = _foreign_start(lines)
             if (
-                current
-                and page.page_number == current["sourcePageEnd"] + 1
-                and current["sourcePageEnd"] - current["sourcePageStart"] < 7
-                and not _foreign_start(lines)
+                adjacent
+                and within_page_limit
+                and not foreign
             ):
                 if _continuation_signal(lines):
                     _append(current, page)
+                    self._record(page, True, diagnostic_signals, [])
                 else:
                     current["forceReview"] = True
                     current["possibleContinuation"] = {
@@ -187,7 +231,17 @@ class SpeciesSectionDetector:
                             "foreignEntity": False,
                         },
                     }
+                    self._record(page, False, diagnostic_signals, ["AMBIGUOUS_CONTINUATION"])
                     current = None
                 continue
+            reasons = []
+            if adjacent and foreign:
+                reasons.append("FOREIGN_CONTENT_BOUNDARY")
+            if not signals["entityTerm"]:
+                reasons.append("SPECIES_ENTITY_SIGNAL_MISSING")
+            required_core = 2 if signals["entityTerm"] else 4
+            if sum(signals.get(key, False) for key in ("size", "speed", "languages", "traits")) < required_core:
+                reasons.append("SPECIES_CORE_SIGNALS_INSUFFICIENT")
+            self._record(page, False, diagnostic_signals, reasons)
             current = None
         return candidates

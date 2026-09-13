@@ -187,6 +187,27 @@ class SpeciesPipelineTests(unittest.TestCase):
         self.assertEqual(spanish["name"], "LUMBRINO")
         self.assertEqual(spanish["walkSpeed"], 25)
 
+    def test_discarded_species_page_exposes_stable_diagnostics(self):
+        detector = SpeciesSectionDetector()
+        detected = detector.detect([
+            page(
+                5,
+                """ASHLING
+Size: Medium
+Speed: 30 feet
+Languages: Common
+A quiet people shaped by warm river stones.
+""",
+            )
+        ])
+        self.assertEqual(detected, [])
+        self.assertEqual(detector.diagnostics[0]["pageNumber"], 5)
+        self.assertEqual(detector.diagnostics[0]["contentType"], "SPECIES")
+        self.assertFalse(detector.diagnostics[0]["matched"])
+        self.assertTrue(detector.diagnostics[0]["signals"]["size"])
+        self.assertIn("SPECIES_ENTITY_SIGNAL_MISSING", detector.diagnostics[0]["reasonCodes"])
+        self.assertIn("SPECIES_CORE_SIGNALS_INSUFFICIENT", detector.diagnostics[0]["reasonCodes"])
+
     def test_multipage_traits_variant_and_provenance(self):
         candidate, parsed = self.parse([page(14, EMBERKIN_ONE), page(15, EMBERKIN_TWO)])
         self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (14, 15))

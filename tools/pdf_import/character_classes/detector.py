@@ -132,18 +132,7 @@ def _heading_index(lines: list[dict], first_anchor: int) -> int:
 def _class_start(lines: list[dict]) -> tuple[int, dict[str, bool]] | None:
     signals = _structural_signals(lines)
     score = sum(signals.values())
-    hit_die_definition = next(
-        (
-            index
-            for index, line in enumerate(lines)
-            if re.match(r"^\s*(?:hit dice|hit die|dados? de golpe)\s*[:.-]", plain(line.get("text", "")))
-            and (
-                re.search(r"\bper\s+.+?\s+level\b", plain(line.get("text", "")))
-                or re.search(r"\bpor\s+(?:cada\s+)?nivel\s+de\b", plain(line.get("text", "")))
-            )
-        ),
-        None,
-    )
+    hit_die_definition = _hit_die_definition(lines)
     if hit_die_definition is None or score < 3:
         return None
     first_anchor = next(
@@ -155,6 +144,21 @@ def _class_start(lines: list[dict]) -> tuple[int, dict[str, bool]] | None:
         1,
     )
     return _heading_index(lines, first_anchor), signals
+
+
+def _hit_die_definition(lines: list[dict]) -> int | None:
+    return next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(r"^\s*(?:hit dice|hit die|dados? de golpe)\s*[:.-]", plain(line.get("text", "")))
+            and (
+                re.search(r"\bper\s+.+?\s+level\b", plain(line.get("text", "")))
+                or re.search(r"\bpor\s+(?:cada\s+)?nivel\s+de\b", plain(line.get("text", "")))
+            )
+        ),
+        None,
+    )
 
 
 def _standalone_subclass(lines: list[dict]) -> bool:
@@ -254,7 +258,33 @@ def _append_page(candidate: dict, page: DocumentPageLayout) -> None:
 class ClassSectionDetector:
     """Stateful detector for long class chapters and standalone subclass sections."""
 
+    def __init__(self) -> None:
+        self._diagnostics: list[dict] = []
+
+    @property
+    def diagnostics(self) -> list[dict]:
+        return [
+            {
+                **diagnostic,
+                "signals": dict(diagnostic["signals"]),
+                "reasonCodes": list(diagnostic["reasonCodes"]),
+            }
+            for diagnostic in self._diagnostics
+        ]
+
+    def _record(self, page: DocumentPageLayout, matched: bool, signals: dict[str, bool], reasons: list[str]) -> None:
+        self._diagnostics.append(
+            {
+                "pageNumber": page.page_number,
+                "contentType": "CHARACTER_CLASSES",
+                "matched": matched,
+                "signals": signals,
+                "reasonCodes": reasons,
+            }
+        )
+
     def detect(self, pages: list[DocumentPageLayout]) -> list[dict]:
+        self._diagnostics = []
         candidates: list[dict] = []
         current: dict | None = None
         state = "OUTSIDE_CLASS"
@@ -264,10 +294,27 @@ class ClassSectionDetector:
             if chapter_pages is not None
             else pages
         )
+        scoped_numbers = {page.page_number for page in scoped_pages}
+        for page in pages:
+            if page.page_number not in scoped_numbers:
+                signals = _structural_signals(_page_lines(page))
+                self._record(page, False, signals, ["FOREIGN_CONTENT_BOUNDARY"])
         intro_pages = _class_intro_pages(scoped_pages)
         for page in sorted(scoped_pages, key=lambda value: value.page_number):
             lines = _page_lines(page)
+            signals = _structural_signals(lines)
+            diagnostic_signals = {
+                **signals,
+                "hitDieDefinition": _hit_die_definition(lines) is not None,
+                "standaloneSubclass": _standalone_subclass(lines),
+            }
             if not lines:
+                self._record(
+                    page,
+                    False,
+                    diagnostic_signals,
+                    ["CLASS_HIT_DIE_DEFINITION_MISSING", "CLASS_SIGNALS_INSUFFICIENT"],
+                )
                 continue
             start = _class_start(lines)
             if start:
@@ -275,13 +322,16 @@ class ClassSectionDetector:
                 current = _new_candidate(page, lines, signals, "CLASS")
                 candidates.append(current)
                 state = _section_state(lines)
+                self._record(page, True, diagnostic_signals, [])
                 continue
             if current and page.page_number == current["sourcePageEnd"] + 1:
                 if chapter_pages is None and _foreign_entry_start(lines):
+                    self._record(page, False, diagnostic_signals, ["FOREIGN_CONTENT_BOUNDARY"])
                     current = None
                     state = "OUTSIDE_CLASS"
                     continue
                 if page.page_number in intro_pages:
+                    self._record(page, False, diagnostic_signals, ["FOREIGN_CONTENT_BOUNDARY"])
                     current = None
                     state = "OUTSIDE_CLASS"
                     continue
@@ -294,6 +344,7 @@ class ClassSectionDetector:
                     if chapter_pages is not None:
                         _append_page(current, page)
                         state = next_state
+                        self._record(page, True, diagnostic_signals, [])
                         continue
                     current["forceReview"] = True
                     current["possibleContinuation"] = {
@@ -305,19 +356,29 @@ class ClassSectionDetector:
                             "newClass": False,
                         },
                     }
+                    self._record(page, False, diagnostic_signals, ["AMBIGUOUS_CONTINUATION"])
                     current = None
                     state = "OUTSIDE_CLASS"
                     continue
                 else:
                     _append_page(current, page)
                     state = next_state
+                    self._record(page, True, diagnostic_signals, [])
                 continue
             if _standalone_subclass(lines):
                 signals = {"subclass": True, "parentClass": True, "levelHeading": True}
                 candidates.append(_new_candidate(page, lines, signals, "SUBCLASS"))
                 current = candidates[-1]
                 state = "IN_SUBCLASS"
+                self._record(page, True, diagnostic_signals, [])
             else:
+                reasons = []
+                if not diagnostic_signals["hitDieDefinition"]:
+                    reasons.append("CLASS_HIT_DIE_DEFINITION_MISSING")
+                if sum(signals.values()) < 3:
+                    reasons.append("CLASS_SIGNALS_INSUFFICIENT")
+                self._record(page, False, diagnostic_signals, reasons)
                 current = None
                 state = "OUTSIDE_CLASS"
+        self._diagnostics.sort(key=lambda item: item["pageNumber"])
         return candidates

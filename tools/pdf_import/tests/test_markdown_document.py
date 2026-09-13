@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools.pdf_import.contracts import DocumentPageLayout
+from tools.pdf_import.candidate_blocks import fragments
 from tools.pdf_import.extraction import extract_document
 from tools.pdf_import.extraction.pdf_extractor import _native_items
 from tools.pdf_import.layout import normalize_document_layout
@@ -69,6 +70,139 @@ def parse_markdown(markdown: str) -> list[dict]:
 
 
 class MarkdownDocumentTests(unittest.TestCase):
+    def test_manual_markdown_preserves_all_heading_levels_without_geometry(self):
+        markdown = """<!-- source-page: 7 -->
+<!-- source-region: {"role":"MAIN","relevance":"NORMAL","index":0} -->
+# First
+## Second
+### Third
+#### Fourth
+##### Fifth
+###### Sixth
+"""
+        page = pages_from_markdown(markdown)[0]
+        lines = page.regions[0]["lines"]
+        self.assertEqual([line["headingLevel"] for line in lines], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([line["entryHeading"] for line in lines], [False, False, False, True, True, True])
+        self.assertEqual([line["text"] for line in lines], ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"])
+
+    def test_generated_markdown_projects_heading_semantics_onto_matching_geometry(self):
+        geometry = normalized_page("FIELD GUIDE\nActions\nA final paragraph.")
+        original_heading = next(
+            line
+            for region in geometry.regions
+            for line in region["lines"]
+            if line["text"] == "FIELD GUIDE"
+        )
+        markdown = generate_markdown([geometry], "DM Forge guide")
+        rebuilt = pages_from_markdown(markdown, [geometry])[0]
+        heading = next(
+            line
+            for region in rebuilt.regions
+            for line in region["lines"]
+            if line["text"] == "FIELD GUIDE"
+        )
+        actions = next(
+            line
+            for region in rebuilt.regions
+            for line in region["lines"]
+            if line["text"] == "Actions"
+        )
+        self.assertEqual(heading["headingLevel"], 2)
+        self.assertEqual(actions["headingLevel"], 3)
+        self.assertEqual((heading["x"], heading["confidence"]), (original_heading["x"], original_heading["confidence"]))
+        self.assertEqual(
+            tuple(rebuilt.regions[0][key] for key in ("x", "y", "width", "height")),
+            tuple(geometry.regions[0][key] for key in ("x", "y", "width", "height")),
+        )
+        self.assertIn("markdownStart", heading)
+        self.assertIn("markdownEnd", heading)
+
+    def test_all_heading_levels_are_projected_to_matching_physical_lines(self):
+        texts = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"]
+        source_lines = [
+            {
+                "text": text,
+                "x": 25 + index,
+                "y": 50 + index * 20,
+                "width": 200,
+                "height": 13,
+                "readingOrder": index,
+                "confidence": 0.91,
+                "items": [],
+            }
+            for index, text in enumerate(texts)
+        ]
+        geometry = DocumentPageLayout(
+            4,
+            640,
+            900,
+            "OCR",
+            [],
+            regions=[
+                {
+                    "role": "MAIN",
+                    "relevance": "NORMAL",
+                    "lines": source_lines,
+                    "text": "\n".join(texts),
+                }
+            ],
+        )
+        markdown = "<!-- source-page: 4 -->\n" + "\n".join(
+            f"{'#' * level} {text}" for level, text in enumerate(texts, 1)
+        )
+        lines = pages_from_markdown(markdown, [geometry])[0].regions[0]["lines"]
+        self.assertEqual([line["headingLevel"] for line in lines], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([line["x"] for line in lines], [25, 26, 27, 28, 29, 30])
+        self.assertTrue(all(line["confidence"] == 0.91 for line in lines))
+
+    def test_entry_heading_merge_remains_parser_compatible(self):
+        markdown = """<!-- source-page: 1 -->
+#### Beak
+Melee Weapon Attack: +5 to hit.
+"""
+        line = pages_from_markdown(markdown)[0].regions[0]["lines"][0]
+        self.assertEqual(line["text"], "Beak. Melee Weapon Attack: +5 to hit.")
+        self.assertEqual(line["headingLevel"], 4)
+        self.assertFalse(line["entryHeading"])
+
+    def test_table_cells_offsets_and_semantics_reach_candidate_fragments(self):
+        markdown = """<!-- source-page: 3 -->
+<!-- source-region: {"role":"MAIN","relevance":"NORMAL","index":0} -->
+## Ember Ledger
+| Die | Result |
+| --- | --- |
+| 1 | Warm light |
+"""
+        page = pages_from_markdown(markdown)[0]
+        region = page.regions[0]
+        source_fragments = fragments(page.page_number, region["lines"], region)
+        self.assertEqual(source_fragments[0]["headingLevel"], 2)
+        self.assertEqual(source_fragments[1]["cells"], ["Die", "Result"])
+        self.assertEqual(source_fragments[2]["cells"], ["1", "Warm light"])
+        self.assertTrue(all(fragment["pageNumber"] == 3 for fragment in source_fragments))
+        self.assertTrue(all(fragment["markdownStart"] < fragment["markdownEnd"] for fragment in source_fragments))
+
+    def test_manual_page_and_region_boundaries_survive_with_offsets(self):
+        markdown = """<!-- source-page: 2 -->
+<!-- source-region: {"role":"MAIN","relevance":"NORMAL","index":0} -->
+## First region
+<!-- source-region: {"role":"SECONDARY","relevance":"NORMAL","index":1} -->
+Second region
+<!-- source-page: 9 -->
+Final page
+"""
+        pages = pages_from_markdown(markdown)
+        self.assertEqual([page.page_number for page in pages], [2, 9])
+        self.assertEqual([region["role"] for region in pages[0].regions], ["MAIN", "SECONDARY"])
+        offsets = [
+            (line["markdownStart"], line["markdownEnd"])
+            for page in pages
+            for region in page.regions
+            for line in region["lines"]
+        ]
+        self.assertEqual(offsets, sorted(offsets))
+
     def test_headings_paragraphs_lists_and_special_characters_survive(self):
         page = normalized_page("FIELD GUIDE\nA paragraph with café, ñ, & <runes>.\n- First item\n- Second item\nActions\nA final paragraph.")
         markdown = generate_markdown([page], "Guide & notes", "fictional-book")
@@ -158,6 +292,45 @@ class MarkdownDocumentTests(unittest.TestCase):
 
 
 class MarkdownPipelineTests(unittest.TestCase):
+    def test_detection_diagnostics_are_debug_only(self):
+        markdown_text = """<!-- source-page: 1 -->
+## Almost a class
+Hit Dice: d10
+Hit Points at 1st Level: 10 + Constitution modifier
+Proficiencies: Light armor
+Equipment: A shield
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            markdown = root / "class.md"
+            markdown.write_text(markdown_text, encoding="utf-8")
+            debug_output = root / "debug-output"
+            run(
+                root / "missing.pdf",
+                "class-debug",
+                debug_output,
+                "ENGLISH",
+                10,
+                debug=True,
+                content_type="CHARACTER_CLASSES",
+                reuse_markdown=markdown,
+            )
+            artifact = json.loads((debug_output / "debug" / "detected-regions.json").read_text(encoding="utf-8"))
+            self.assertEqual(artifact["diagnostics"][0]["contentType"], "CHARACTER_CLASSES")
+            self.assertIn("CLASS_HIT_DIE_DEFINITION_MISSING", artifact["diagnostics"][0]["reasonCodes"])
+
+            normal_output = root / "normal-output"
+            run(
+                root / "missing.pdf",
+                "class-normal",
+                normal_output,
+                "ENGLISH",
+                10,
+                content_type="CHARACTER_CLASSES",
+                reuse_markdown=markdown,
+            )
+            self.assertFalse((normal_output / "debug" / "detected-regions.json").exists())
+
     def test_native_pdf_writes_document_before_detection_and_keeps_review_candidates(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
