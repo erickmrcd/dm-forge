@@ -43,9 +43,13 @@ SIZE_NAMES = {
 def _value(line: str, anchors: tuple[str, ...]) -> str:
     normalized = plain(line).strip()
     for anchor in sorted(anchors, key=len, reverse=True):
-        if normalized.startswith(anchor):
+        if normalized == anchor:
+            return ""
+        if normalized.startswith(anchor + ":") or normalized.startswith(anchor + ". ") or normalized.startswith(anchor + " - "):
             if ":" in line:
                 return line.split(":", 1)[1].strip()
+            if "." in line:
+                return line.split(".", 1)[1].strip()
             return line[len(anchor) :].strip(" .-")
     return ""
 
@@ -84,7 +88,64 @@ def _entity_name(lines: list[str]) -> tuple[str, str | None, int]:
 
 
 def _field(lines: list[str], key: str) -> str:
-    return next((_value(line, SPECIES_FIELD_ANCHORS[key]) for line in lines if _value(line, SPECIES_FIELD_ANCHORS[key])), "")
+    return next(
+        (
+            _value(line, SPECIES_FIELD_ANCHORS[key])
+            for line in lines
+            if _value(line, SPECIES_FIELD_ANCHORS[key])
+        ),
+        "",
+    )
+
+
+def _field_from_fragments(fragments: list[dict], key: str) -> str:
+    anchors = SPECIES_FIELD_ANCHORS[key]
+    for index, item in enumerate(fragments):
+        text = item.get("text", "").strip()
+        value = _value(text, anchors)
+        if value:
+            return value
+        normalized = plain(text).strip(" .:")
+        if normalized not in anchors or index + 1 >= len(fragments):
+            continue
+        following = fragments[index + 1]
+        following_text = following.get("text", "").strip()
+        if not following_text or any(
+            plain(following_text).strip(" .:") in values
+            for values in SPECIES_FIELD_ANCHORS.values()
+        ):
+            continue
+        if isinstance(following.get("headingLevel"), int):
+            continue
+        return following_text
+    return ""
+
+
+def _field_fragment_indexes(fragments: list[dict]) -> set[int]:
+    result: set[int] = set()
+    for index, item in enumerate(fragments):
+        text = item.get("text", "").strip()
+        normalized = plain(text).strip(" .:")
+        matching = next(
+            (
+                (key, anchors)
+                for key, anchors in SPECIES_FIELD_ANCHORS.items()
+                if normalized in anchors or _value(text, anchors)
+            ),
+            None,
+        )
+        if matching is None:
+            continue
+        key, anchors = matching
+        result.add(index)
+        if (
+            key != "traits"
+            and normalized in anchors
+            and index + 1 < len(fragments)
+            and not isinstance(fragments[index + 1].get("headingLevel"), int)
+        ):
+            result.add(index + 1)
+    return result
 
 
 def _sizes(value: str) -> tuple[str | None, list[str]]:
@@ -178,11 +239,12 @@ def _traits(fragments: list[dict]) -> list[dict]:
         ),
         0,
     )
+    field_indexes = _field_fragment_indexes(fragments)
     result: list[dict] = []
     current: dict | None = None
-    for item in fragments[start:]:
+    for index, item in enumerate(fragments[start:], start):
         text = item["text"].strip()
-        if not text or _generic(text) or _variant_marker(text):
+        if index in field_indexes or not text or _generic(text) or _variant_marker(text):
             continue
         inline = re.match(r"^([^.!?]{2,60})\.\s+(.+)$", text)
         inline_name = inline.group(1).strip() if inline and len(inline.group(1).split()) <= 8 else ""
@@ -232,18 +294,102 @@ def _description(lines: list[str], name_index: int) -> str | None:
 def _variant_section(fragments: list[dict], kind: str, term: str, heading_name: str) -> dict:
     lines = [item["text"].strip() for item in fragments if item.get("text", "").strip()]
     name = heading_name or (lines[1] if len(lines) > 1 and _heading(lines[1]) else lines[0] if lines else "")
-    ability_text = _field(lines, "abilityScores")
+    structural_heading = bool(
+        fragments
+        and heading_name
+        and plain(fragments[0].get("text", "")).strip(" .:")
+        == plain(heading_name).strip(" .:")
+        and isinstance(fragments[0].get("headingLevel"), int)
+    )
+    content_fragments = fragments[1:] if structural_heading else fragments
+    ability_text = _field_from_fragments(content_fragments, "abilityScores")
+    if structural_heading:
+        heading_level = fragments[0]["headingLevel"]
+        description_parts: list[str] = []
+        for item in fragments[1:]:
+            if isinstance(item.get("headingLevel"), int) and item["headingLevel"] > heading_level:
+                break
+            description_parts.append(item.get("text", "").strip())
+        description = " ".join(part for part in description_parts if part).strip() or None
+    else:
+        description = _description(lines, 0)
     return {
         "name": name,
         "variantType": kind,
         "sourceEntityTerm": term,
-        "description": _description(lines, 0),
+        "description": description,
         "abilityScoreBonuses": _bonuses(ability_text),
         "abilityScoreSourceText": ability_text or None,
-        "traits": _traits(fragments),
+        "traits": _traits(content_fragments),
         "pageStart": int(fragments[0]["pageNumber"]),
         "pageEnd": int(fragments[-1]["pageNumber"]),
     }
+
+
+def _structural_variant_sections(fragments: list[dict]) -> tuple[int | None, list[dict]]:
+    group_words = {
+        "SUBRACE": ("subrace", "subraces", "subraza", "subrazas"),
+        "VARIANT": ("variant", "variants", "variante", "variantes"),
+        "LINEAGE": ("lineage", "lineages", "linaje", "linajes"),
+        "OTHER": ("heritage", "heritages", "herencia", "herencias"),
+    }
+    groups: list[tuple[int, int, str]] = []
+    for index, item in enumerate(fragments):
+        level = item.get("headingLevel")
+        text = item.get("text", "")
+        normalized = plain(text).strip(" .:")
+        if not isinstance(level, int):
+            continue
+        if _variant_marker(text) or normalized.endswith(" traits") or normalized.endswith(" rasgos"):
+            continue
+        kind = next(
+            (
+                value
+                for value, anchors in group_words.items()
+                if any(re.search(rf"\b{anchor}\b", normalized) for anchor in anchors)
+            ),
+            None,
+        )
+        if kind:
+            groups.append((index, level, kind))
+
+    sections: list[dict] = []
+    for group_index, group_level, kind in groups:
+        group_end = next(
+            (
+                index
+                for index in range(group_index + 1, len(fragments))
+                if isinstance(fragments[index].get("headingLevel"), int)
+                and fragments[index]["headingLevel"] <= group_level
+            ),
+            len(fragments),
+        )
+        child_levels = [
+            item["headingLevel"]
+            for item in fragments[group_index + 1 : group_end]
+            if isinstance(item.get("headingLevel"), int)
+            and item["headingLevel"] > group_level
+        ]
+        if not child_levels:
+            continue
+        child_level = min(child_levels)
+        child_starts = [
+            index
+            for index in range(group_index + 1, group_end)
+            if fragments[index].get("headingLevel") == child_level
+        ]
+        for position, start in enumerate(child_starts):
+            end = child_starts[position + 1] if position + 1 < len(child_starts) else group_end
+            sections.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "kind": kind,
+                    "term": fragments[group_index].get("text", "").strip(),
+                    "name": fragments[start].get("text", "").strip(" .:"),
+                }
+            )
+    return (groups[0][0] if groups else None), sections
 
 
 class SpeciesSectionParser:
@@ -267,23 +413,56 @@ class SpeciesSectionParser:
 
         name, source_term, name_index = _entity_name(lines)
         variant_starts = [(index, marker) for index, item in enumerate(fragments) if (marker := _variant_marker(item["text"]))]
-        first_variant = variant_starts[0][0] if variant_starts else len(fragments)
+        structural_start, structural_sections = _structural_variant_sections(fragments)
+        variant_boundaries = [index for index, _marker in variant_starts]
+        if structural_start is not None:
+            variant_boundaries.append(structural_start)
+        first_variant = min(variant_boundaries, default=len(fragments))
         species_fragments = fragments[:first_variant]
         variants: list[dict] = []
         for position, (start, marker) in enumerate(variant_starts):
             end = variant_starts[position + 1][0] if position + 1 < len(variant_starts) else len(fragments)
+            if structural_start is not None and start < structural_start:
+                end = min(end, structural_start)
             variants.append(_variant_section(fragments[start:end], marker[0], marker[1], marker[2]))
-        size_text = _field(lines, "size")
+        variants.extend(
+            _variant_section(
+                fragments[section["start"] : section["end"]],
+                section["kind"],
+                section["term"],
+                section["name"],
+            )
+            for section in structural_sections
+        )
+        species_lines = [
+            item["text"].strip()
+            for item in species_fragments
+            if item.get("text", "").strip()
+        ]
+        name, source_term, name_index = _entity_name(species_lines)
+        if source_term is None:
+            normalized_headings = {
+                plain(item.get("text", "")).strip(" .:")
+                for item in species_fragments
+                if isinstance(item.get("headingLevel"), int)
+            }
+            if normalized_headings.intersection({"racial traits", "race traits"}):
+                source_term = "Race"
+            elif "rasgos raciales" in normalized_headings:
+                source_term = "Raza"
+            elif normalized_headings.intersection({"species traits", "rasgos de especie"}):
+                source_term = "Species" if "species traits" in normalized_headings else "Especie"
+        size_text = _field_from_fragments(species_fragments, "size")
         size, size_options = _sizes(size_text)
-        speed_text = _field(lines, "speed")
+        speed_text = _field_from_fragments(species_fragments, "speed")
         walk, fly, swim, climb = _speed(speed_text)
-        language_text = _field(lines, "languages")
+        language_text = _field_from_fragments(species_fragments, "languages")
         languages, choice_count, choice_description = _languages(language_text)
-        ability_text = _field(lines, "abilityScores")
+        ability_text = _field_from_fragments(species_fragments, "abilityScores")
         return {
             "candidateKind": "SPECIES",
             "name": name,
-            "description": _description(lines, name_index),
+            "description": _description(species_lines, name_index),
             "sourceEntityTerm": source_term,
             "size": size,
             "sizeOptions": size_options,
@@ -293,9 +472,9 @@ class SpeciesSectionParser:
             "flySpeed": fly,
             "swimSpeed": swim,
             "climbSpeed": climb,
-            "creatureType": _field(lines, "creatureType") or None,
-            "typicalAlignment": _field(lines, "alignment") or None,
-            "ageDescription": _field(lines, "age") or None,
+            "creatureType": _field_from_fragments(species_fragments, "creatureType") or None,
+            "typicalAlignment": _field_from_fragments(species_fragments, "alignment") or None,
+            "ageDescription": _field_from_fragments(species_fragments, "age") or None,
             "languages": languages,
             "languageChoiceCount": choice_count,
             "languageChoiceDescription": choice_description,
