@@ -1,6 +1,6 @@
 # Private compendium PDF import
 
-The v0.3.8 milestone provides a local, deterministic `PDF → extracted Markdown → typed candidate → reviewed domain entity` workflow for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
+The v0.3.9 milestone provides a local, deterministic `PDF → extracted Markdown → typed candidate → reviewed domain entity` workflow for native, scanned, hybrid, rotated, skewed, and multipage source material. It accepts only files supplied by the user, never downloads or scrapes documents, never calls a cloud OCR service, and does not use an LLM.
 
 ## Architecture
 
@@ -274,7 +274,11 @@ Use a new output directory for each run. Direct CLI runs write private artifacts
 
 The upload form requires at least one explicit content type: Monsters, Spells, Magic Items, Classes / Subclasses, Feats, Species, or Backgrounds. A single upload can select any combination. The server creates one traceable `ImportJob` per adapter under the same `SourceDocument`, while dependent jobs reuse the first job's Markdown rather than extracting or OCRing the PDF again. Spell detection requires Casting Time, Range, Components, and Duration (or centralized Spanish equivalents), preventing lists and indexes from becoming candidates. Magic-item detection requires a category/rarity header plus descriptive prose, preventing ordinary tables from becoming entries.
 
-Species detection combines Race/Raza/Species/Especie terminology with Size, Speed, Languages, Traits, layout, and document sequence. It keeps up to eight adjacent pages, starts a new candidate when another anchored Species begins, and treats parent-bearing standalone Variant/Subrace sections as their own candidates. v0.3.8 exposes missed entity/core signals without changing candidate decisions; species corrections are reserved for v0.3.9. Background detection combines Background/Trasfondo with 2014 and 2024 field anchors, continues through feature and Suggested Characteristics pages, and stops when another anchored Background begins. All English/Spanish vocabulary is centralized in `anchors.py`.
+Species detection combines Race/Raza/Species/Especie terminology with exact playable-field labels and the relative Markdown heading hierarchy; no absolute ATX level is required. A candidate begins at an explicit entity label or a plausible name heading backed by a Species/Racial Traits section and profile fields. Same-page peer headings separate consecutive species, deeper headings identify fields and traits, and an adjacent deeper trait or Variant/Subrace/Lineage section can continue the candidate for up to eight pages. Explicit standalone variants remain separate Review candidates, while structurally nested variants stay under their parent Species. The parser accepts both inline labels and heading-followed-by-value forms.
+
+Monster signatures, chapter headings, prose-only mentions, indexes without playable fields, and tables whose fields have no associated entity are rejected. In debug mode, `detected-regions.json` records acceptance or rejection codes, every structural signal, missing mandatory evidence, and the first/last source fragment including page, reading order, heading level, and Markdown offsets when available. These diagnostics are not part of normal worker results and never reach Prisma. Candidate `sourceFragments` retain pages, geometry, confidence context, `headingLevel`, `entryHeading`, cells, and Markdown offsets through Review. Documents produced before those semantic fields existed continue through the explicit-label and conservative legacy path.
+
+Background detection combines Background/Trasfondo with 2014 and 2024 field anchors, continues through feature and Suggested Characteristics pages, and stops when another anchored Background begins. All English/Spanish vocabulary is centralized in `anchors.py`.
 
 Background characteristic tables reuse the coordinate-based row grouping used by class progression. The Background parser recognizes Personality Traits, Ideals, Bonds, and Flaws, retaining optional die expressions and ordered `{ roll?, text }` entries. OCR row association is conservative; empty or malformed tables generate Review warnings rather than invented entries.
 
@@ -303,7 +307,7 @@ pnpm pdf:test
 pnpm test
 ```
 
-Python tests generate only original DM Forge fiction at runtime. Fast deterministic tests retain fake OCR engines for native/scanned/hybrid selection, layout, PSM fallback, parser validation, multipage joining, uncertain continuation, and false-continuation protection. Markdown regressions cover heading levels 1–6, matching/missing geometry, table cells, source offsets, document structure and page provenance, failed/empty pages, standalone and multiple-monster parsing, partial/invalid content, extraction reuse without reopening the PDF, and compatibility with legacy page results. Class and Species fixtures also verify discarded-page diagnostics without changing accepted candidates. See [testing](testing.md) for database isolation and application smoke checks.
+Python tests generate only original DM Forge fiction at runtime. Fast deterministic tests retain fake OCR engines for native/scanned/hybrid selection, layout, PSM fallback, parser validation, multipage joining, uncertain continuation, and false-continuation protection. Markdown regressions cover heading levels 1–6, matching/missing geometry, table cells, source offsets, document structure and page provenance, failed/empty pages, standalone and multiple-monster parsing, partial/invalid content, extraction reuse without reopening the PDF, and compatibility with legacy page results. Species regressions additionally cover relative heading depths, multiple traits, page continuations, nested lineages, same-page candidate separation, narrative and monster rejection, semantic provenance, legacy fragments, and acceptance/rejection diagnostics. See [testing](testing.md) for database isolation and application smoke checks.
 
 The integration suite invokes installed Tesseract against raster-only PDFs and covers scanned Monster, Spell, Magic Item, Class progression, and Feat candidates, a hybrid native/OCR document, +3° deskew, and 90°/180° rotation. If Tesseract or required data is absent it reports `SKIPPED: Tesseract unavailable`; on the supported development machine it runs rather than skips. PostgreSQL integration covers provenance, hierarchy transactions, rollback, standalone subclass sources, duplicate decisions, SRD regression, and Global Search.
 
@@ -335,7 +339,7 @@ Confidence measures extraction evidence; a high-confidence value can still viola
 
 ## Remaining limitations
 
-- TODO: add an explicit Markdown correction/save workflow with revision provenance and reparse; v0.3.8 preserves and reparses generated or externally corrected snapshots but does not add an editor.
+- TODO: add an explicit Markdown correction/save workflow with revision provenance and reparse; v0.3.9 preserves and reparses generated or externally corrected snapshots but does not add an editor.
 - TODO: improve complex table reconstruction, including merged cells and ambiguous column alignment, without inventing missing values.
 - TODO: improve automatic column/reading-order detection for irregular layouts; current segmentation and Markdown conversion are best effort.
 - OCR is not infallible; very low resolution, damaged scans, unusual fonts, or severe backgrounds can fail.

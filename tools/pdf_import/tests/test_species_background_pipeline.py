@@ -8,6 +8,7 @@ from pathlib import Path
 from tools.pdf_import.backgrounds import BackgroundSectionDetector, BackgroundSectionParser
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.layout import normalize_document_layout
+from tools.pdf_import.markdown_document import pages_from_markdown
 from tools.pdf_import.process import run
 from tools.pdf_import.species import SpeciesSectionDetector, SpeciesSectionParser
 from tools.pdf_import.species.validator import validate_species
@@ -268,6 +269,206 @@ A quiet people shaped by warm river stones.
             self.assertEqual(result["contentType"], "SPECIES")
             self.assertEqual(result["stats"]["detectedSpecies"], 1)
             self.assertEqual(result["stats"]["detectedVariants"], 1)
+
+    def test_markdown_heading_depth_does_not_control_species_detection(self):
+        for level in (1, 2, 3):
+            with self.subTest(level=level):
+                field_level = min(level + 2, 6)
+                markdown = f"""<!-- source-page: {level} -->
+{'#' * level} Emberkin
+{'#' * (level + 1)} Species Traits
+{'#' * field_level} Creature Type
+Humanoid
+{'#' * field_level} Size
+Medium
+{'#' * field_level} Speed
+30 feet
+{'#' * field_level} Ashborn Resilience
+You resist harmless ash.
+"""
+                candidate, parsed = self.parse(pages_from_markdown(markdown))
+                self.assertEqual(parsed["name"], "Emberkin")
+                self.assertEqual(parsed["creatureType"], "Humanoid")
+                self.assertEqual(parsed["size"], "MEDIUM")
+                self.assertEqual(parsed["walkSpeed"], 30)
+                self.assertEqual([trait["name"] for trait in parsed["traits"]], ["Ashborn Resilience"])
+                self.assertEqual(candidate["sourceFragments"][0]["headingLevel"], level)
+
+    def test_semantic_traits_continue_across_pages_with_offsets(self):
+        markdown = """<!-- source-page: 14 -->
+## Emberkin
+### Species Traits
+#### Size
+Medium
+#### Speed
+30 feet
+#### Languages
+Common
+#### Ashborn Resilience
+You resist harmless ash.
+<!-- source-page: 15 -->
+#### Cinder Step
+You cross loose cinders without leaving tracks.
+"""
+        candidate, parsed = self.parse(pages_from_markdown(markdown))
+        self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (14, 15))
+        self.assertEqual([trait["name"] for trait in parsed["traits"]], ["Ashborn Resilience", "Cinder Step"])
+        self.assertEqual(parsed["traits"][-1]["pageStart"], 15)
+        self.assertTrue(all("markdownStart" in fragment and "markdownEnd" in fragment for fragment in candidate["sourceFragments"]))
+        self.assertEqual(
+            [fragment["markdownStart"] for fragment in candidate["sourceFragments"]],
+            sorted(fragment["markdownStart"] for fragment in candidate["sourceFragments"]),
+        )
+
+    def test_structural_lineages_are_nested_under_the_species(self):
+        markdown = """<!-- source-page: 20 -->
+# Emberkin
+## Species Traits
+### Size: Medium
+### Speed: 30 feet
+### Languages: Common
+### Ash Step
+You cross harmless ash safely.
+## Emberkin Lineages
+### Cinderborn
+#### Cinder Memory
+You remember warm paths.
+### Glassborn
+#### Prism Step
+You leave a harmless glimmer.
+"""
+        candidate, parsed = self.parse(pages_from_markdown(markdown))
+        self.assertEqual(candidate["candidateKind"], "SPECIES")
+        self.assertEqual([trait["name"] for trait in parsed["traits"]], ["Ash Step"])
+        self.assertEqual([variant["name"] for variant in parsed["variants"]], ["Cinderborn", "Glassborn"])
+        self.assertEqual(parsed["variants"][0]["variantType"], "LINEAGE")
+        self.assertEqual(parsed["variants"][0]["traits"][0]["name"], "Cinder Memory")
+
+    def test_two_semantic_species_on_one_page_are_separate_candidates(self):
+        markdown = """<!-- source-page: 30 -->
+# Emberkin
+## Species Traits
+### Size: Medium
+### Speed: 30 feet
+### Languages: Common
+### Ash Step
+You cross ash safely.
+# Mossfolk
+## Species Traits
+### Size: Small
+### Speed: 25 feet
+### Languages: Common
+### Moss Mantle
+You move quietly.
+"""
+        candidates = SpeciesSectionDetector().detect(pages_from_markdown(markdown))
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(
+            [SpeciesSectionParser().parse_candidate(candidate)["name"] for candidate in candidates],
+            ["Emberkin", "Mossfolk"],
+        )
+        self.assertTrue(all(candidate["sourcePageStart"] == candidate["sourcePageEnd"] == 30 for candidate in candidates))
+        self.assertLessEqual(
+            candidates[0]["sourceFragments"][-1]["markdownEnd"],
+            candidates[1]["sourceFragments"][0]["markdownStart"],
+        )
+
+    def test_explicit_entity_heading_does_not_duplicate_nested_name_heading(self):
+        markdown = """<!-- source-page: 31 -->
+## Species
+### Emberkin
+#### Species Traits
+##### Size: Medium
+##### Speed: 30 feet
+##### Languages: Common
+##### Ash Step
+You cross ash safely.
+"""
+        candidates = SpeciesSectionDetector().detect(pages_from_markdown(markdown))
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(SpeciesSectionParser().parse_candidate(candidates[0])["name"], "Emberkin")
+
+    def test_narrative_mentions_and_monster_blocks_are_rejected_observably(self):
+        narrative = """<!-- source-page: 40 -->
+# Peoples of the Ash Coast
+Scholars compare the size and speed of each community.
+Their languages change between valleys.
+Stories exaggerate their traits over time.
+"""
+        monster = """<!-- source-page: 41 -->
+# Ash Stalker
+Medium humanoid, neutral
+Armor Class: 14
+Hit Points: 45
+Speed: 30 ft.
+Languages: Common
+Challenge: 3
+## Traits
+### Ash Step
+The stalker moves through ash without a trace.
+"""
+        detector = SpeciesSectionDetector()
+        self.assertEqual(detector.detect(pages_from_markdown(narrative + monster)), [])
+        by_page = {item["pageNumber"]: item for item in detector.diagnostics}
+        self.assertIn("SPECIES_CORE_SIGNALS_INSUFFICIENT", by_page[40]["reasonCodes"])
+        self.assertIn("SPECIES_MONSTER_BLOCK_REJECTED", by_page[41]["reasonCodes"])
+        self.assertTrue(by_page[41]["signals"]["monsterBlock"])
+        self.assertTrue(by_page[40]["missingRequiredSignals"])
+
+    def test_npc_profile_is_not_a_playable_species(self):
+        markdown = """<!-- source-page: 42 -->
+# Ember Guide NPC
+## Species Traits
+### Size: Medium
+### Speed: 30 feet
+### Languages: Common
+### Helpful Route
+The guide recalls a safe path.
+"""
+        detector = SpeciesSectionDetector()
+        self.assertEqual(detector.detect(pages_from_markdown(markdown)), [])
+        self.assertIn("SPECIES_NPC_BLOCK_REJECTED", detector.diagnostics[0]["reasonCodes"])
+
+    def test_unassociated_species_summary_table_is_rejected(self):
+        markdown = """<!-- source-page: 43 -->
+# Species Summary
+| Size | Speed | Languages | Traits |
+| --- | --- | --- | --- |
+| Medium | 30 feet | Common | Ash Step |
+"""
+        detector = SpeciesSectionDetector()
+        self.assertEqual(detector.detect(pages_from_markdown(markdown)), [])
+        self.assertIn(
+            "SPECIES_UNASSOCIATED_TABLE_REJECTED",
+            detector.diagnostics[0]["reasonCodes"],
+        )
+
+    def test_diagnostics_explain_acceptance_and_candidate_boundaries(self):
+        markdown = """<!-- source-page: 52 -->
+## Emberkin
+### Racial Traits
+#### Size: Medium
+#### Speed: 30 feet
+#### Languages: Common
+#### Ash Step
+You cross ash safely.
+"""
+        detector = SpeciesSectionDetector()
+        candidates = detector.detect(pages_from_markdown(markdown))
+        accepted = next(item for item in detector.diagnostics if item["matched"])
+        self.assertEqual(len(candidates), 1)
+        self.assertIn("SPECIES_CANDIDATE_ACCEPTED", accepted["reasonCodes"])
+        self.assertEqual(accepted["missingRequiredSignals"], [])
+        self.assertEqual(accepted["regionStart"]["pageNumber"], 52)
+        self.assertEqual(accepted["regionEnd"]["pageNumber"], 52)
+        self.assertIn("markdownStart", accepted["regionStart"])
+        self.assertIn("markdownEnd", accepted["regionEnd"])
+
+    def test_legacy_layout_without_markdown_semantics_remains_supported(self):
+        candidate, parsed = self.parse([page(61, EMBERKIN_ONE)])
+        self.assertNotIn("headingLevel", candidate["sourceFragments"][0])
+        self.assertEqual(parsed["name"], "EMBERKIN")
+        self.assertEqual(len(parsed["traits"]), 2)
 
 
 class BackgroundPipelineTests(unittest.TestCase):

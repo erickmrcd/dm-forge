@@ -1,6 +1,6 @@
 # Species compendium
 
-Version 0.2.4 adds DM-facing Species references at `/compendium/species`. This is Compendium data, not a character builder, player sheet, build validator, or executable rules engine.
+Version 0.2.4 added DM-facing Species references at `/compendium/species`; version 0.3.9 hardens their PDF/Markdown detection. This is Compendium data, not a character builder, player sheet, build validator, or executable rules engine.
 
 ## Terminology and rulesets
 
@@ -16,11 +16,13 @@ Heterogeneous mechanics are ordered `SpeciesTrait` rows with descriptions and op
 
 ## PDF detection and review
 
-`SpeciesSectionDetector` is stateful over adjacent normalized pages. It combines entity headings, Size, Speed, Languages, Traits, geometry, and document sequence. A Species can span up to eight pages. A new sufficiently anchored Species starts a new candidate, preventing two consecutive entries from being joined. English and Spanish anchors live in the shared `tools/pdf_import/anchors.py` vocabulary.
+`SpeciesSectionDetector` is stateful over adjacent normalized pages. It combines explicit entity terms or a plausible name heading with exact playable-profile labels, a Species/Racial Traits section, relative Markdown heading depth, geometry, and document sequence. No absolute ATX level is required. A Species can span up to eight pages, including deeper trait headings on following pages. A same-level sufficiently anchored Species starts a new candidate even on the same physical page. English and Spanish anchors live in the shared `tools/pdf_import/anchors.py` vocabulary.
+
+Subrace, Variant, Lineage, and Heritage group headings make their deeper child headings dependent branches of the current Species. Explicit standalone sections still produce `VARIANT` candidates. Monster statblock signatures, NPC labels, chapter headings, narrative word mentions, and unassociated summary tables are negative evidence. Legacy documents without heading semantics remain supported through explicit entity labels and the previous conservative four-core-signal fallback.
 
 Complete Species candidates contain traits and embedded Variants. A parent-bearing Variant-only section produces a standalone `VARIANT` candidate. The persistence layer matches its normalized parent name only inside the source ruleset. One match is preselected; zero or multiple matches remain `NEEDS_REVIEW` and require the reviewer to select a parent. DM Forge never invents a parent.
 
-Review exposes source pages, raw fragments, field confidence, warnings, editable scalar fields, and editable validated JSON for traits and Variants. Approval is one transaction covering the Species, traits, embedded Variants, Variant traits, and all source rows. Standalone Variant approval creates only the Variant, its traits, and its source; it does not update the parent Species.
+Review exposes source pages, raw fragments, field confidence, warnings, editable scalar fields, and editable validated JSON for traits and Variants. Fragments retain heading level, entry-heading state, Markdown offsets, table cells, and source geometry when present. Private debug diagnostics explain accepted and rejected regions with stable reason codes and missing required signals; they are not persisted. Approval is one transaction covering the Species, traits, embedded Variants, Variant traits, and all source rows. Standalone Variant approval creates only the Variant, its traits, and its source; it does not update the parent Species.
 
 ## Duplicates and provenance
 

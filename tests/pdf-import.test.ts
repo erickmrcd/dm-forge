@@ -13,7 +13,10 @@ import {
   relevantHierarchyDuplicateId,
   uniqueDuplicateId,
 } from "../src/features/pdf-import/candidate-status";
-import type { CandidateMonsterData } from "../src/features/pdf-import/schemas";
+import {
+  sourceFragmentSchema,
+  type CandidateMonsterData,
+} from "../src/features/pdf-import/schemas";
 
 const candidate: CandidateMonsterData = {
   name: "Ash Cavern Stalker",
@@ -62,6 +65,34 @@ const candidate: CandidateMonsterData = {
 };
 
 describe("PDF import domain helpers", () => {
+  it("preserves Markdown semantics on source fragments", () => {
+    expect(
+      sourceFragmentSchema.parse({
+        pageNumber: 7,
+        text: "Ash Step. You cross ash safely.",
+        x: 40,
+        y: 72,
+        width: 300,
+        height: 12,
+        readingOrder: 2,
+        regionRole: "MAIN",
+        relevance: "NORMAL",
+        headingLevel: 4,
+        entryHeading: false,
+        cells: [],
+        markdownStart: 120,
+        markdownEnd: 165,
+      }),
+    ).toEqual(
+      expect.objectContaining({
+        headingLevel: 4,
+        entryHeading: false,
+        markdownStart: 120,
+        markdownEnd: 165,
+      }),
+    );
+  });
+
   it("normalizes names consistently for duplicate detection", () => {
     expect(normalizedMonsterName("  Ásh—Cavern STALKER ")).toBe("ash cavern stalker");
   });

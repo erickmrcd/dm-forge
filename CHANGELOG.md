@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.8; no distribution artifact has been produced for it.
+All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.9; no distribution artifact has been produced for it.
 
 ## [Unreleased]
 
@@ -15,6 +15,11 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Fixed
 
+- Made Species/Race detection independent of absolute Markdown heading depth and segmented consecutive entries at structural heading boundaries instead of treating every page as one candidate.
+- Parsed heading/value Species fields, multipage trait sections, and nested Subrace, Variant, Lineage, or Heritage branches while retaining fragment pages, geometry, heading semantics, and Markdown offsets.
+- Rejected narrative mentions, monster statblocks, chapter headings, and unassociated tables using observable structural signals rather than loose word-substring matches.
+- Preserved `headingLevel`, `entryHeading`, table cells, and Markdown offsets when worker source fragments cross the TypeScript validation boundary into Review.
+- Expanded private Species detector diagnostics with stable acceptance/rejection codes, missing required signals, and exact candidate start/end boundaries; diagnostics remain debug-only and are not persisted to Prisma.
 - Preserved ATX heading levels 1–6 when rebuilding detector pages from generated or manually corrected Markdown, with or without matching PDF geometry.
 - Propagated Markdown heading, entry, table-cell, and source-offset semantics into compact candidate source fragments while retaining legacy-document compatibility.
 - Added page-level Class and Species detection diagnostics with stable reason codes to private `debug/detected-regions.json`; candidate thresholds remain unchanged for the planned v0.3.9 and v0.3.10 fixes.

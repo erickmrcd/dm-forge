@@ -320,7 +320,7 @@ const pageSchema = z.object({
   error: z.string().optional(),
 });
 
-const sourceFragmentSchema = z.object({
+export const sourceFragmentSchema = z.object({
   pageNumber: z.number().int().positive(),
   text: z.string(),
   rawMarkdown: z.string().optional(),
@@ -331,6 +331,11 @@ const sourceFragmentSchema = z.object({
   readingOrder: z.number().int().nonnegative(),
   regionRole: z.string(),
   relevance: z.string(),
+  headingLevel: z.number().int().min(1).max(6).optional(),
+  entryHeading: z.boolean().optional(),
+  cells: z.array(z.string()).optional(),
+  markdownStart: z.number().int().nonnegative().optional(),
+  markdownEnd: z.number().int().positive().optional(),
   items: z.array(textItemSchema).optional(),
   parserDiagnostics: z.record(z.string(), z.unknown()).optional(),
 });
