@@ -17,6 +17,7 @@ from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 
 DOCUMENT_EXTRACTION_VERSION = "dm-forge-markdown/1"
 _COMMENT = re.compile(r"^\s*<!--\s*([\w-]+):\s*(.*?)\s*-->\s*$")
+_HEADING = re.compile(r"^\s{0,3}(#{1,6})(?:[ \t]+|$)")
 _SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 _SECTION_NAMES = {
     "actions", "reactions", "bonus actions", "legendary actions", "lair actions",
@@ -184,6 +185,8 @@ def pages_from_markdown(markdown: str, geometry_pages: list[DocumentPageLayout] 
         if region is None:
             region = {"role": "MAIN", "relevance": "NORMAL", "lines": []}
             current_page["regions"].append(region)
+        heading = None if code_fence else _HEADING.match(raw)
+        heading_level = len(heading.group(1)) if heading else None
         text = _clean(raw) if code_fence else _plain(raw)
         cells: list[str] = []
         if raw.strip().startswith("|") and raw.strip().endswith("|"):
@@ -193,14 +196,31 @@ def pages_from_markdown(markdown: str, geometry_pages: list[DocumentPageLayout] 
             continue
         # A fourth-level heading names an entry; retain the parser's established
         # "Name. description" convention when the next paragraph arrives.
-        entry_heading = bool(re.match(r"^\s*#{4,6}\s", raw))
+        entry_heading = heading_level is not None and heading_level >= 4
+        semantic_segment = {
+            "text": text,
+            "markdownStart": start,
+            "markdownEnd": end,
+            **({"headingLevel": heading_level} if heading_level is not None else {}),
+            **({"entryHeading": True} if entry_heading else {}),
+            **({"cells": cells} if cells else {}),
+        }
         if region["lines"] and region["lines"][-1].get("entryHeading") and not raw.lstrip().startswith("#"):
             previous = region["lines"][-1]
             previous["text"] = previous["text"].rstrip(".") + ". " + text
             previous["markdownEnd"] = end
             previous["entryHeading"] = False
+            previous["_semanticSegments"].append(semantic_segment)
         else:
-            region["lines"].append({"text": text, "markdownStart": start, "markdownEnd": end, "cells": cells, "entryHeading": entry_heading})
+            region["lines"].append({
+                "text": text,
+                "markdownStart": start,
+                "markdownEnd": end,
+                "cells": cells,
+                "entryHeading": entry_heading,
+                **({"headingLevel": heading_level} if heading_level is not None else {}),
+                "_semanticSegments": [semantic_segment],
+            })
 
     hints = {page.page_number: page for page in geometry_pages or []}
     pages: list[DocumentPageLayout] = []
@@ -214,17 +234,23 @@ def pages_from_markdown(markdown: str, geometry_pages: list[DocumentPageLayout] 
         for index, source_region in enumerate(value["regions"]):
             md_lines = source_region["lines"]
             source_hint = hint.regions[index] if hint and len(hint.regions) > index else None
-            expected = "".join(_words(line["text"]) for line in md_lines)
+            semantic_segments = [
+                segment
+                for line in md_lines
+                for segment in line["_semanticSegments"]
+            ]
+            expected = "".join(_words(segment["text"]) for segment in semantic_segments)
             original = "".join(_words(line["text"]) for line in source_hint.get("lines", [])) if source_hint else None
+            geometry_matches = source_hint is not None and expected == original
             lines: list[dict] = []
-            if source_hint and expected == original:
+            if geometry_matches:
                 # Text equality guards against a sidecar overriding corrections.
                 lines = deepcopy(source_hint["lines"])
                 offset = 0
-                spans = []
-                for line in md_lines:
-                    length = len(_words(line["text"]))
-                    spans.append((offset, offset + length, line))
+                spans: list[tuple[int, int, dict]] = []
+                for segment in semantic_segments:
+                    length = len(_words(segment["text"]))
+                    spans.append((offset, offset + length, segment))
                     offset += length
                 offset = 0
                 for line in lines:
@@ -232,12 +258,30 @@ def pages_from_markdown(markdown: str, geometry_pages: list[DocumentPageLayout] 
                     length = len(_words(line["text"]))
                     matches = [item for left, right, item in spans if left < offset + length and right > offset]
                     if matches:
+                        for key in ("headingLevel", "entryHeading", "cells", "markdownStart", "markdownEnd"):
+                            line.pop(key, None)
                         line["markdownStart"] = matches[0]["markdownStart"]
                         line["markdownEnd"] = matches[-1]["markdownEnd"]
+                        heading_matches = [item for item in matches if "headingLevel" in item]
+                        if heading_matches:
+                            line["headingLevel"] = heading_matches[0]["headingLevel"]
+                        if any(item.get("entryHeading") for item in matches):
+                            line["entryHeading"] = True
+                        cell_matches = [item for item in matches if item.get("cells")]
+                        if cell_matches:
+                            line["cells"] = list(cell_matches[0]["cells"])
                     offset += length
             else:
                 for order, md_line in enumerate(md_lines):
-                    line = {**md_line, "x": 40, "y": 40 + order * 16, "width": 500, "height": 12, "readingOrder": order, "confidence": None}
+                    line = {
+                        **{key: value for key, value in md_line.items() if key != "_semanticSegments"},
+                        "x": 40,
+                        "y": 40 + order * 16,
+                        "width": 500,
+                        "height": 12,
+                        "readingOrder": order,
+                        "confidence": None,
+                    }
                     cells = md_line["cells"]
                     line["items"] = [
                         {"text": cell, "x": 40 + cell_index * 500 / len(cells), "y": line["y"], "width": 500 / len(cells) - 4, "height": 12}
@@ -245,9 +289,13 @@ def pages_from_markdown(markdown: str, geometry_pages: list[DocumentPageLayout] 
                     ] if cells else []
                     lines.append(line)
             region_value = {
-                **(deepcopy(source_hint) if source_hint and expected == original else {}),
+                **(deepcopy(source_hint) if geometry_matches else {}),
                 **source_region, "lines": lines, "text": "\n".join(line["text"] for line in lines),
-                "x": 40, "y": 40, "width": 500, "height": max(16, len(lines) * 16),
+                **(
+                    {}
+                    if geometry_matches
+                    else {"x": 40, "y": 40, "width": 500, "height": max(16, len(lines) * 16)}
+                ),
             }
             page.regions.append(region_value)
             for line in lines:

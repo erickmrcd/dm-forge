@@ -1,6 +1,6 @@
 {
   "name": "dm-forge",
-  "version": "0.3.0",
+  "version": "0.3.8",
   "private": true,
   "description": "A personal campaign knowledge base and session companion for Dungeon Masters.",
   "packageManager": "pnpm@10.34.5",

@@ -273,6 +273,7 @@ def run(
                     }
                     for item in detected
                 ],
+                "diagnostics": getattr(detector, "diagnostics", []),
             },
         )
     progress(

@@ -17,7 +17,11 @@ DM Forge trabaja en familias de versiones pequeñas y revisables. Este archivo s
 - **v0.3.2 / v0.3.3:** skipped; sin funcionalidades atribuidas retroactivamente.
 - **v0.3.4:** estabilidad de importación; revisión manual pendiente indicada abajo.
 - **v0.3.5:** validación y Review; cambios recogidos en `[Unreleased]`.
-- **v0.3.6 — Maintainer & Developer Documentation:** guías operativas y auditoría documental pendientes de revisión manual. Sin funciones nuevas, binarios ni release; package.json conserva 0.3.0.
+- **v0.3.6 — Maintainer & Developer Documentation:** guías operativas y auditoría documental pendientes de revisión manual. Sin funciones nuevas, binarios ni release.
+- **v0.3.7:** documento Markdown canónico y reutilizable entre la extracción y los adaptadores tipados.
+- **v0.3.8:** semántica de encabezados Markdown preservada en páginas y fragmentos candidatos, y diagnóstico estructurado de descartes para clases y especies. No cambia sus criterios de detección ni genera binarios.
+- **v0.3.9 (prevista):** aplicar, sobre la semántica y los diagnósticos de v0.3.8, correcciones específicas de detección de especies.
+- **v0.3.10 (prevista):** aplicar correcciones específicas de clases y subclases; no forman parte de v0.3.8.
 - **v0.4.0:** próximo milestone empaquetado y siguiente fase funcional; alcance por acordar, sujeto a gates de distribución.
 
 ## Pendientes confirmados
