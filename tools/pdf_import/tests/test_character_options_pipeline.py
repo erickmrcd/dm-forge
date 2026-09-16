@@ -10,6 +10,7 @@ from tools.pdf_import.character_classes.validator import validate_character_opti
 from tools.pdf_import.contracts import DocumentPageLayout, DocumentTextItem
 from tools.pdf_import.feats import FeatBlockDetector, FeatBlockParser
 from tools.pdf_import.layout import normalize_document_layout
+from tools.pdf_import.markdown_document import pages_from_markdown
 from tools.pdf_import.process import run
 from tools.pdf_import.tests.fixture_factory import native_text_pdf
 
@@ -118,6 +119,269 @@ class CharacterClassPipelineTests(unittest.TestCase):
     def parse(self, pages: list[DocumentPageLayout]) -> tuple[dict, dict]:
         candidate = ClassSectionDetector().detect(pages)[0]
         return candidate, ClassSectionParser().parse_candidate(candidate)
+
+    def test_heading_aware_artificer_structure_preserves_fields_features_and_subclasses(self):
+        markdown = """<!-- source-page: 40 -->
+# Artificer
+A maker turns patient craft into practical magic.
+## Artificer Progression
+| Level | Proficiency Bonus | Features | Infusions |
+| --- | --- | --- | --- |
+| 1 | +2 | Magical Tinkering, Spellcasting | 0 |
+| 2 | +2 | Infuse Item | 2 |
+| 3 | +2 | Artificer Specialist | 2 |
+<!-- source-page: 41 -->
+## Class Features
+### Hit Points
+### Hit Dice
+1d8 per artificer level
+### Proficiencies
+#### Armor
+Light armor, medium armor, shields
+#### Tools
+Thieves' tools, tinker's tools
+### Equipment
+A light hammer and a pack
+### Magical Tinkering
+At level 1, you awaken a harmless spark in a Tiny object.
+### Spellcasting
+At level 1, you prepare practical spells from the class list.
+<!-- source-page: 42 -->
+## Artificer Specialists
+### Alchemical Adept
+Adept specialists combine reagents with deliberate care.
+#### Experimental Draft
+At level 3, you prepare a useful experimental mixture.
+### Steel Guardian
+These specialists shape protective metal companions.
+#### Guardian Model
+At level 3, you assemble a compact defensive guardian.
+"""
+        detector = ClassSectionDetector()
+        candidates = detector.detect(pages_from_markdown(markdown))
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        parsed = ClassSectionParser().parse_candidate(candidate)
+        self.assertEqual(parsed["name"], "Artificer")
+        self.assertEqual(parsed["description"], "A maker turns patient craft into practical magic.")
+        self.assertEqual(parsed["hitDie"], 8)
+        self.assertEqual(parsed["armorProficiencies"], ["Light armor", "medium armor", "shields"])
+        self.assertEqual(parsed["toolProficiencies"], ["Thieves' tools", "tinker's tools"])
+        self.assertEqual([row["level"] for row in parsed["progression"]], [1, 2, 3])
+        self.assertEqual([feature["name"] for feature in parsed["features"]], ["Magical Tinkering", "Spellcasting"])
+        self.assertEqual([subclass["name"] for subclass in parsed["subclasses"]], ["Alchemical Adept", "Steel Guardian"])
+        self.assertTrue(all(subclass["parentClassName"] == "Artificer" for subclass in parsed["subclasses"]))
+        self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (40, 42))
+        self.assertTrue(any(fragment.get("cells") for fragment in candidate["sourceFragments"]))
+        self.assertTrue(all("markdownStart" in fragment and "markdownEnd" in fragment for fragment in candidate["sourceFragments"]))
+        self.assertTrue(any(fragment.get("headingLevel") == 4 for fragment in candidate["sourceFragments"]))
+        self.assertTrue(any("entryHeading" in fragment for fragment in candidate["sourceFragments"]))
+        self.assertTrue(all("regionRole" in fragment for fragment in candidate["sourceFragments"]))
+        self.assertEqual(set(candidate["region"]), {"x", "y", "width", "height"})
+        self.assertIn("CLASS_CANDIDATE_ACCEPTED", detector.diagnostics[0]["reasonCodes"])
+        self.assertEqual(detector.diagnostics[0]["regionStart"]["markdownStart"], candidate["sourceFragments"][0]["markdownStart"])
+        self.assertEqual(detector.diagnostics[0]["regionEnd"]["pageNumber"], 42)
+
+    def test_progression_table_split_across_pages_keeps_rows_and_sources(self):
+        markdown = """<!-- source-page: 6 -->
+### Lantern Keeper
+#### Progression
+| Level | Proficiency Bonus | Features |
+| --- | --- | --- |
+| 1 | +2 | Guiding Flame |
+<!-- source-page: 7 -->
+| Level | Proficiency Bonus | Features |
+| --- | --- | --- |
+| 2 | +2 | Patient Beacon |
+<!-- source-page: 8 -->
+#### Class Features
+##### Hit Points
+##### Hit Dice
+1d8 per lantern keeper level
+##### Proficiencies
+Light armor and simple weapons
+##### Equipment
+A lantern and a travel pack
+##### Guiding Flame
+At level 1, your lantern marks a safe path through nearby mist.
+##### Patient Beacon
+At level 2, its steady light reassures companions on a difficult road.
+"""
+        candidate, parsed = self.parse(pages_from_markdown(markdown))
+        self.assertEqual(parsed["name"], "Lantern Keeper")
+        self.assertEqual([row["level"] for row in parsed["progression"]], [1, 2])
+        self.assertEqual([row["sourcePage"] for row in parsed["progression"]], [6, 7])
+        self.assertEqual(candidate["sourcePageEnd"], 8)
+
+    def test_two_heading_aware_classes_on_one_page_have_exact_boundaries(self):
+        markdown = """<!-- source-page: 9 -->
+# Warden
+## Hit Points
+## Hit Dice
+1d10 per warden level
+## Proficiencies
+Light armor
+## Equipment
+A shield
+## Progression
+| Level | Proficiency Bonus | Features |
+| --- | --- | --- |
+| 1 | +2 | Guardian Mark |
+# Beaconer
+## Hit Points
+## Hit Dice
+1d8 per beaconer level
+## Proficiencies
+Simple weapons
+## Equipment
+A lantern
+## Progression
+| Level | Proficiency Bonus | Features |
+| --- | --- | --- |
+| 1 | +2 | Beacon Light |
+"""
+        candidates = ClassSectionDetector().detect(pages_from_markdown(markdown))
+        self.assertEqual(len(candidates), 2)
+        parsed = [ClassSectionParser().parse_candidate(candidate) for candidate in candidates]
+        self.assertEqual([item["name"] for item in parsed], ["Warden", "Beaconer"])
+        self.assertNotIn("Beaconer", candidates[0]["rawText"])
+        self.assertEqual(candidates[0]["sourceFragments"][-1]["cells"], ["1", "+2", "Guardian Mark"])
+
+    def test_flat_peer_headings_keep_the_intro_title_as_the_class_name(self):
+        markdown = """<!-- source-page: 10 -->
+## FORJADORES
+Los forjadores convierten una disciplina paciente en herramientas extraordinarias.
+Su trabajo mezcla estudio, oficio y una gran atención a los detalles.
+Cada creación refleja el camino elegido por su autor.
+## VIDA ENTRE TALLERES
+Muchos forjadores aprenden mientras viajan de ciudad en ciudad.
+## CREACIÓN DE UN FORJADOR
+Escoge el tipo de taller en el que comenzó tu aprendizaje.
+<!-- source-page: 11 -->
+## Puntos de golpe
+## Dados de Golpe
+1d8 por nivel de forjador
+## Competencias
+Armadura ligera y armas sencillas
+## Equipo
+Herramientas y un paquete de viaje
+## Progresión
+| Nivel | Bonificador de competencia | Rasgos |
+| --- | --- | --- |
+| 1 | +2 | Oficio paciente |
+"""
+        candidate, parsed = self.parse(pages_from_markdown(markdown))
+        self.assertEqual(parsed["name"], "FORJADORES")
+        self.assertNotEqual(parsed["name"], "CREACIÓN DE UN FORJADOR")
+        self.assertEqual((candidate["sourcePageStart"], candidate["sourcePageEnd"]), (10, 11))
+
+    def test_flat_class_options_split_subclasses_and_resolve_contextual_parent(self):
+        markdown = """<!-- source-page: 20 -->
+## CUSTODIO
+## RASGOS DE CLASE OPCIONALES
+La clase custodio recibe nuevos rasgos y subclases
+## SENDAS DEL UMBRAL
+## SENDA DEL CRISTAL
+Los caminantes del cristal vigilan los pasos olvidados.
+## MURALLA TRANSPARENTE
+Rasgo de la Senda del Cristal de nivel 3
+En el nivel 3, levantas una barrera que protege a un aliado cercano.
+<!-- source-page: 21 -->
+## SENDA DE LA BRUMA
+Quienes siguen la bruma ocultan los caminos de sus compañeros.
+## PASO VELADO
+Rasgo de la Senda de la Bruma de nivel 3
+En el nivel 3, cruzas una zona de niebla sin revelar tu posición.
+<!-- source-page: 22 -->
+## DOTES
+## OJO ATENTO
+Obtienes una mejora ajena a las opciones de subclase anteriores.
+"""
+        detector = ClassSectionDetector()
+        candidates = detector.detect(pages_from_markdown(markdown))
+        self.assertEqual(len(candidates), 2)
+        parsed = [ClassSectionParser().parse_candidate(candidate) for candidate in candidates]
+        self.assertEqual(
+            [item["subclass"]["name"] for item in parsed],
+            ["SENDA DEL CRISTAL", "SENDA DE LA BRUMA"],
+        )
+        self.assertTrue(all(item["parentClassName"] == "Custodio" for item in parsed))
+        self.assertEqual(
+            [(candidate["sourcePageStart"], candidate["sourcePageEnd"]) for candidate in candidates],
+            [(20, 20), (21, 21)],
+        )
+        self.assertTrue(all(candidate["candidateKind"] == "SUBCLASS" for candidate in candidates))
+        self.assertNotIn("DOTES", candidates[-1]["rawText"])
+
+    def test_standalone_subclass_with_variable_depth_resolves_parent_and_description(self):
+        markdown = """<!-- source-page: 30 -->
+## New Subclass Option
+### Clock Savant
+for the Warden
+Clock savants measure danger in careful, repeated intervals.
+#### Measured Response
+At level 3, you warn one nearby ally before a hazard unfolds.
+"""
+        candidate = ClassSectionDetector().detect(pages_from_markdown(markdown))[0]
+        parsed = ClassSectionParser().parse_candidate(candidate)
+        self.assertEqual(candidate["candidateKind"], "SUBCLASS")
+        self.assertEqual(parsed["parentClassName"], "Warden")
+        self.assertEqual(parsed["subclass"]["name"], "Clock Savant")
+        self.assertEqual(parsed["subclass"]["description"], "Clock savants measure danger in careful, repeated intervals.")
+        self.assertEqual(parsed["subclass"]["features"][0]["level"], 3)
+
+    def test_unresolved_standalone_subclass_remains_reviewable(self):
+        markdown = """<!-- source-page: 31 -->
+## New Subclass Option
+### Quiet Sentinel
+A quiet sentinel watches the road without naming its parent class.
+#### Patient Warning
+At level 3, you alert a nearby companion to approaching danger.
+"""
+        detector = ClassSectionDetector()
+        candidate = detector.detect(pages_from_markdown(markdown))[0]
+        parsed = ClassSectionParser().parse_candidate(candidate)
+        self.assertIsNone(parsed["parentClassName"])
+        self.assertTrue(any(issue["code"] == "SUBCLASS_PARENT_UNRESOLVED" for issue in validate_character_option(parsed)))
+        self.assertIn("SUBCLASS_PARENT_UNRESOLVED", detector.diagnostics[0]["reasonCodes"])
+
+    def test_class_false_positive_families_are_observably_rejected(self):
+        fixtures = {
+            "narrative": "# A Veteran's Story\nThe warden class features in this tale, and level three changes the journey.",
+            "monster": "# Clockwork Guard\nMedium construct\nArmor Class: 16\nHit Points: 45\nChallenge: 3\nActions\nSlam attack.",
+            "table": "| Level | Proficiency Bonus | Features |\n| --- | --- | --- |\n| 1 | +2 | Example |",
+            "spells": "# Warden Spells\n## Cantrips\n### Spark\n### Mending\n### Light\n### Whisper",
+            "optional": "# Optional Class Features\n## Level 3\n### Patient Guard\nThis replaces an existing feature for a current class.",
+        }
+        expected_codes = {
+            "monster": "CLASS_MONSTER_OR_NPC_REJECTED",
+            "table": "CLASS_UNASSOCIATED_TABLE_REJECTED",
+            "spells": "CLASS_SPELL_LIST_REJECTED",
+            "optional": "CLASS_OPTIONAL_FEATURES_REJECTED",
+        }
+        for name, body in fixtures.items():
+            with self.subTest(name=name):
+                detector = ClassSectionDetector()
+                self.assertEqual(detector.detect(pages_from_markdown(f"<!-- source-page: 1 -->\n{body}")), [])
+                self.assertTrue(detector.diagnostics)
+                if name in expected_codes:
+                    self.assertTrue(any(expected_codes[name] in diagnostic["reasonCodes"] for diagnostic in detector.diagnostics))
+
+    def test_diagnostics_explain_continuation_and_cut_boundaries(self):
+        detector = ClassSectionDetector()
+        candidates = detector.detect(
+            [
+                page(1, WARDEN_HEADER),
+                page(2, WARDEN_FEATURES),
+                page(3, "CHAPTER FOUR\nA different subject begins here with unrelated prose."),
+            ]
+        )
+        self.assertEqual(candidates[0]["sourcePageEnd"], 2)
+        self.assertIn("CLASS_CANDIDATE_ACCEPTED", detector.diagnostics[0]["reasonCodes"])
+        self.assertIn("CLASS_CONTINUATION_ACCEPTED", detector.diagnostics[1]["reasonCodes"])
+        self.assertIn("CLASS_CONTINUATION_CUT", detector.diagnostics[2]["reasonCodes"])
+        self.assertIn("regionStart", detector.diagnostics[0])
+        self.assertIn("regionEnd", detector.diagnostics[0])
 
     def test_detects_class_and_structured_core_fields(self):
         candidate, parsed = self.parse([page(10, WARDEN_HEADER), page(11, WARDEN_FEATURES)])

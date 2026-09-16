@@ -21,7 +21,7 @@ DM Forge trabaja en familias de versiones pequeñas y revisables. Este archivo s
 - **v0.3.7:** documento Markdown canónico y reutilizable entre la extracción y los adaptadores tipados.
 - **v0.3.8:** semántica de encabezados Markdown preservada en páginas y fragmentos candidatos, y diagnóstico estructurado de descartes para clases y especies. No cambia sus criterios de detección ni genera binarios.
 - **v0.3.9:** detección de especies basada en estructura Markdown, segmentación multipágina y de entradas consecutivas, asociación jerárquica de rasgos y variantes, rechazo observable de contenido no jugable y procedencia íntegra hasta Review.
-- **v0.3.10 (prevista):** aplicar correcciones específicas de clases y subclases; no forman parte de v0.3.9.
+- **v0.3.10:** detección de clases sin whitelist mediante señales estructurales combinadas, límites relativos de encabezados, continuidad multipágina conservadora, tablas partidas, campos encabezado→valor, subclases genéricas anidadas o independientes y diagnósticos observables.
 - **v0.4.0:** próximo milestone empaquetado y siguiente fase funcional; alcance por acordar, sujeto a gates de distribución.
 
 ## Pendientes confirmados

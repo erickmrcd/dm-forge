@@ -29,7 +29,7 @@ def _document_groups(fragments: list[dict]) -> list[list[dict]]:
         role = str(fragment.get("regionRole", "MAIN"))
         pages.setdefault(page, {}).setdefault(role, []).append(fragment)
     result: list[list[dict]] = []
-    role_rank = {"MAIN": 0, "BOXED": 1, "SECONDARY": 2}
+    role_rank = {"HEADER": 0, "MAIN": 1, "SECONDARY": 2, "BOXED": 3, "FOOTER": 4}
     for page in sorted(pages):
         groups = list(pages[page].items())
         groups.sort(
@@ -283,9 +283,31 @@ def _value(line: str, anchors: tuple[str, ...]) -> str:
     normalized = plain(line)
     for anchor in sorted(anchors, key=len, reverse=True):
         if normalized == anchor or re.match(rf"^{re.escape(anchor)}(?:\s|[:.-])", normalized):
-            separator = re.search(r"[:\-]", line)
+            separator = re.search(r"[:.\-]", line)
             return line[separator.end() :].strip() if separator else line[len(anchor) :].strip()
     return ""
+
+
+def _field_value(fragments: list[dict], anchors: tuple[str, ...]) -> tuple[str, str]:
+    """Read both ``Label: value`` and heading followed by a value fragment."""
+
+    for index, fragment in enumerate(fragments):
+        line = fragment.get("text", "").strip()
+        value = _value(line, anchors)
+        if value:
+            return value, line
+        normalized = plain(line).strip(" .:")
+        if normalized not in anchors:
+            continue
+        for following in fragments[index + 1 : index + 4]:
+            following_text = following.get("text", "").strip()
+            if not following_text:
+                continue
+            following_level = following.get("headingLevel")
+            if isinstance(following_level, int):
+                break
+            return following_text, f"{line}: {following_text}"
+    return "", ""
 
 
 def _list(value: str) -> list[str]:
@@ -357,7 +379,90 @@ def _class_name(lines: list[str]) -> str:
     return lines[0].strip() if lines else ""
 
 
+def _class_name_from_fragments(fragments: list[dict], lines: list[str]) -> str:
+    if fragments:
+        first = fragments[0]
+        first_text = first.get("text", "").strip()
+        normalized = plain(first_text).strip(" .:")
+        if (
+            isinstance(first.get("headingLevel"), int)
+            and normalized not in {"class features", "rasgos de clase"}
+            and not re.search(r"\b(?:class progression|progression|progresion de clase|progresion)\b", normalized)
+        ):
+            return first_text
+    return _class_name(lines)
+
+
+def _class_description(fragments: list[dict], class_name: str) -> str | None:
+    ordered = _document_order(fragments)
+    name_index = next(
+        (index for index, item in enumerate(ordered) if item.get("text", "").strip() == class_name),
+        0,
+    )
+    parts: list[str] = []
+    for item in ordered[name_index + 1 :]:
+        text = item.get("text", "").strip()
+        normalized = plain(text).strip(" .:")
+        if (
+            any(_value(text, anchors) or normalized in anchors for anchors in CLASS_SECTION_ANCHORS.values())
+            or _progression_header([item])
+            or re.search(r"\b(?:class progression|progression|progresion de clase|progresion)\b", normalized)
+            or normalized in {"class features", "rasgos de clase"}
+        ):
+            break
+        if isinstance(item.get("headingLevel"), int) and parts:
+            break
+        if text != class_name:
+            parts.append(text)
+    description = " ".join(parts).strip()
+    return description or None
+
+
+def _cell_progression_rows(fragments: list[dict]) -> list[dict]:
+    """Parse Markdown table cells directly, including split tables."""
+
+    headers_by_page: dict[int, list[str]] = {}
+    result: list[dict] = []
+    for fragment in _document_order(fragments):
+        cells = [str(cell).strip() for cell in fragment.get("cells", [])]
+        if not cells:
+            continue
+        page = int(fragment.get("pageNumber", 0))
+        normalized = [plain(cell).strip(" .:") for cell in cells]
+        if (
+            any(cell in CLASS_TABLE_ANCHORS["level"] for cell in normalized)
+            and any(cell in CLASS_TABLE_ANCHORS["proficiencyBonus"] for cell in normalized)
+            and any(cell in CLASS_TABLE_ANCHORS["features"] for cell in normalized)
+        ):
+            headers_by_page[page] = cells
+            continue
+        if len(cells) < 3 or not re.fullmatch(r"(?:1[0-9]|20|[1-9])", plain(cells[0])):
+            continue
+        pb_match = PB_RE.fullmatch(plain(cells[1]).replace(" ", ""))
+        if not pb_match:
+            continue
+        headers = headers_by_page.get(page, ["Level", "Proficiency Bonus", "Features"])
+        custom = {
+            headers[index] if index < len(headers) else f"Custom {index - 2}": value
+            for index, value in enumerate(cells[3:], 3)
+            if value.strip(" â€”-")
+        }
+        result.append(
+            {
+                "level": int(plain(cells[0])),
+                "proficiencyBonus": int(pb_match.group(1)),
+                "featureNames": _list(cells[2].replace("â€”", "")),
+                "progressionData": custom,
+                "sourcePage": page,
+                "tableConfidence": 0.94,
+            }
+        )
+    unique = {row["level"]: row for row in result}
+    return [unique[level] for level in sorted(unique)]
+
+
 def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict]:
+    cell_progression = _cell_progression_rows(fragments)
     rows = rows_by_geometry(fragments)
     progression: list[dict] = []
     headers: list[tuple[str, float]] | None = None
@@ -471,8 +576,10 @@ def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict
             if level == 20:
                 saw_level_twenty = True
             previous_y = current_y
-    if progression:
-        return progression
+    if progression or cell_progression:
+        merged = {row["level"]: row for row in progression}
+        merged.update({row["level"]: row for row in cell_progression})
+        return [merged[level] for level in sorted(merged)]
 
     # Coordinate extraction can collapse a complete row into one text line. Keep a
     # conservative fallback, still retaining page geometry on the candidate.
@@ -525,6 +632,33 @@ def _feature_entries(
     allowed_feature_labels: list[str] | None = None,
     default_level: int | None = None,
 ) -> list[dict]:
+    document_order = _document_order(fragments)
+    semantic_feature_ids: set[int] = set()
+    feature_section_level: int | None = None
+    for item in document_order:
+        normalized_item = plain(item.get("text", "")).strip(" .:_-")
+        heading_level = item.get("headingLevel")
+        if not isinstance(heading_level, int):
+            continue
+        if normalized_item in {"class features", "rasgos de clase"}:
+            feature_section_level = heading_level
+            continue
+        if subclass_mode:
+            semantic_feature_ids.add(id(item))
+            continue
+        if feature_section_level is not None:
+            if heading_level <= feature_section_level:
+                feature_section_level = None
+            else:
+                semantic_feature_ids.add(id(item))
+
+    def semantic_parts(fragment: dict) -> tuple[str, str]:
+        text = fragment.get("text", "").strip()
+        if id(fragment) not in semantic_feature_ids or ". " not in text:
+            return text, ""
+        heading, inline_description = text.split(". ", 1)
+        return heading.strip(), inline_description.strip()
+
     progression_levels: dict[str, int] = {}
     for row in progression or []:
         for name in row.get("featureNames", []):
@@ -601,7 +735,7 @@ def _feature_entries(
         current_level: int | None = None
         index = 0
         while index < len(ordered):
-            text = ordered[index]["text"].strip()
+            text, inline_description = semantic_parts(ordered[index])
             level = _level(text)
             if (
                 level is not None
@@ -629,6 +763,7 @@ def _feature_entries(
                 or table_level is not None
                 or flat_table_match
                 or (subclass_mode and next_level_hint is not None)
+                or id(ordered[index]) in semantic_feature_ids
             )
             if not is_heading or normalized in ignored_headings or re.match(
                 r"^(?:chapter|cap(?:i|[^a-z0-9])tulo)\b", normalized
@@ -664,12 +799,12 @@ def _feature_entries(
             ):
                 index += 1
                 continue
-            description_parts: list[str] = []
+            description_parts: list[str] = [inline_description] if inline_description else []
             page_start = int(ordered[index]["pageNumber"])
             page_end = page_start
             cursor = index + 1
             while cursor < len(ordered):
-                next_text = ordered[cursor]["text"].strip()
+                next_text, _next_inline_description = semantic_parts(ordered[cursor])
                 if _level(next_text) is not None and len(next_text.split()) <= 4:
                     break
                 next_normalized = plain(next_text).strip(" .:_-")
@@ -681,6 +816,7 @@ def _feature_entries(
                     or progression_level(next_normalized) is not None
                     or allowed_by_flat_table(next_normalized)
                     or (subclass_mode and next_acquisition is not None)
+                    or id(ordered[cursor]) in semantic_feature_ids
                 ):
                     break
                 description_parts.append(next_text)
@@ -845,11 +981,190 @@ def _specific_subclass_title(value: str, family: str, prior_text_key: str) -> bo
     return not any(key.startswith(value) for value in ignored)
 
 
+SEMANTIC_SUBCLASS_CONTAINERS = {
+    "subclasses",
+    "subclass options",
+    "subclases",
+    "opciones de subclase",
+    "specialists",
+    "specializations",
+    "especialistas",
+    "especializaciones",
+}
+
+SEMANTIC_SUBCLASS_TERMINALS = (
+    "infusiones",
+    "infusions",
+    "invocaciones sobrenaturales",
+    "eldritch invocations",
+)
+
+
+def _announced_subclass_owner(value: str) -> str | None:
+    normalized = plain(value).replace("nive/", "nivel").replace("de/", "del ")
+    match = re.search(
+        r"\brasgo\s+(?:del|de)\s+(?:la\s+|el\s+)?(.+?)\s+(?:de\s+)?nivel\s*(?:1[0-9]|20|[1-9]|l)\b",
+        normalized,
+    )
+    if match:
+        return match.group(1).strip(" .:-")
+    match = re.search(
+        r"\b(?:1st|2nd|3rd|[4-9]th|1[0-9]th|20th)-level\s+(.+?)\s+feature\b",
+        normalized,
+    )
+    return match.group(1).strip(" .:-") if match else None
+
+
+def _same_level_semantic_subclasses(
+    ordered: list[dict],
+    container_index: int,
+    scope_end: int,
+    class_name: str,
+    default_level: int | None,
+) -> tuple[list[dict], set[int]]:
+    starts: list[int] = []
+    for index in range(container_index + 1, scope_end):
+        item = ordered[index]
+        title = item.get("text", "").strip()
+        if not isinstance(item.get("headingLevel"), int) or not _heading(title):
+            continue
+        title_key = _name_key(title)
+        announced = {
+            _name_key(owner)
+            for owner in (
+                _announced_subclass_owner(value.get("text", ""))
+                for value in ordered[index + 1 : min(scope_end, index + 45)]
+            )
+            if owner
+        }
+        if title_key and title_key in announced:
+            starts.append(index)
+    if starts:
+        scope_end = next(
+            (
+                index
+                for index in range(starts[-1] + 1, scope_end)
+                if isinstance(ordered[index].get("headingLevel"), int)
+                and plain(ordered[index].get("text", "")).startswith(SEMANTIC_SUBCLASS_TERMINALS)
+            ),
+            scope_end,
+        )
+    result: list[dict] = []
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else scope_end
+        section = ordered[start:end]
+        features = _feature_entries(section[1:], subclass_mode=True, default_level=default_level)
+        if not features:
+            continue
+        first_feature_key = _name_key(features[0]["name"])
+        first_feature_index = next(
+            (
+                index
+                for index, item in enumerate(section[1:], 1)
+                if _name_key(item.get("text", "").split(". ", 1)[0]) == first_feature_key
+            ),
+            len(section),
+        )
+        result.append(
+            {
+                "name": _clean_heading(section[0].get("text", "")),
+                "description": " ".join(
+                    item.get("text", "").strip() for item in section[1:first_feature_index]
+                ).strip()
+                or None,
+                "parentClassName": class_name,
+                "features": features,
+                "pageStart": int(section[0]["pageNumber"]),
+                "pageEnd": int(section[-1]["pageNumber"]),
+            }
+        )
+    if result:
+        return result, {id(item) for item in ordered[container_index:scope_end]}
+    return [], set()
+
+
+def _semantic_subclasses(
+    fragments: list[dict],
+    class_name: str,
+    default_level: int | None,
+) -> tuple[list[dict], set[int]]:
+    ordered = _document_order(fragments)
+    for container_index, container in enumerate(ordered):
+        container_level = container.get("headingLevel")
+        normalized = plain(container.get("text", "")).strip(" .:")
+        if not isinstance(container_level, int):
+            continue
+        if not (
+            normalized in SEMANTIC_SUBCLASS_CONTAINERS
+            or any(normalized.endswith(" " + marker) for marker in SEMANTIC_SUBCLASS_CONTAINERS)
+            or any(normalized.startswith(marker + " ") for marker in SEMANTIC_SUBCLASS_CONTAINERS)
+        ):
+            continue
+        scope_end = next(
+            (
+                index
+                for index in range(container_index + 1, len(ordered))
+                if isinstance(ordered[index].get("headingLevel"), int)
+                and ordered[index]["headingLevel"] <= container_level
+            ),
+            len(ordered),
+        )
+        headings = [
+            (index, int(item["headingLevel"]))
+            for index, item in enumerate(ordered[container_index + 1 : scope_end], container_index + 1)
+            if isinstance(item.get("headingLevel"), int) and item["headingLevel"] > container_level
+        ]
+        if not headings:
+            same_level, consumed = _same_level_semantic_subclasses(
+                ordered, container_index, len(ordered), class_name, default_level
+            )
+            if same_level:
+                return same_level, consumed
+            continue
+        title_level = min(level for _index, level in headings)
+        starts = [index for index, level in headings if level == title_level]
+        result: list[dict] = []
+        for position, start in enumerate(starts):
+            end = starts[position + 1] if position + 1 < len(starts) else scope_end
+            section = ordered[start:end]
+            features = _feature_entries(section[1:], subclass_mode=True, default_level=default_level)
+            if not features:
+                continue
+            first_feature_key = _name_key(features[0]["name"])
+            first_feature_index = next(
+                (
+                    index
+                    for index, item in enumerate(section[1:], 1)
+                    if _name_key(item.get("text", "").split(". ", 1)[0]) == first_feature_key
+                ),
+                len(section),
+            )
+            result.append(
+                {
+                    "name": _clean_heading(section[0].get("text", "")),
+                    "description": " ".join(
+                        item.get("text", "").strip() for item in section[1:first_feature_index]
+                    ).strip()
+                    or None,
+                    "parentClassName": class_name,
+                    "features": features,
+                    "pageStart": int(section[0]["pageNumber"]),
+                    "pageEnd": int(section[-1]["pageNumber"]),
+                }
+            )
+        if result:
+            return result, {id(item) for item in ordered[container_index:scope_end]}
+    return [], set()
+
+
 def _subclasses(
     fragments: list[dict],
     class_name: str,
     default_level: int | None = None,
 ) -> tuple[list[dict], set[int]]:
+    semantic, semantic_fragments = _semantic_subclasses(fragments, class_name, default_level)
+    if semantic:
+        return semantic, semantic_fragments
     ordered = _document_order(fragments)
     container = _subclass_container(ordered)
     if container is None:
@@ -985,27 +1300,37 @@ class ClassSectionParser:
         fragments = candidate.get("sourceFragments", [])
         lines = [fragment["text"].strip() for fragment in fragments if fragment.get("text", "").strip()]
         if candidate.get("candidateKind") == "SUBCLASS":
-            name = _subclass_name(lines)
-            name_index = next(
+            name = candidate.get("_subclassNameHint") or _clean_heading(_subclass_name(lines))
+            name_index = 0 if candidate.get("_subclassNameHint") else next(
                 (index for index, fragment in enumerate(fragments) if fragment.get("text", "").strip() == name),
                 -1,
             )
+            subclass_features = _feature_entries(fragments[name_index + 1 :], subclass_mode=True)
+            first_feature = _name_key(subclass_features[0]["name"]) if subclass_features else ""
+            description_parts: list[str] = []
+            for fragment in fragments[name_index + 1 :]:
+                text = fragment.get("text", "").strip()
+                if first_feature and _name_key(text.split(". ", 1)[0]) == first_feature:
+                    break
+                if not re.search(r"^\s*(?:for(?: the)?|para(?: el| la)?)\b", plain(text)):
+                    description_parts.append(text)
+            parent_name = candidate.get("_parentClassNameHint") or _parent_name(lines)
             return {
                 "candidateKind": "SUBCLASS",
-                "parentClassName": _parent_name(lines),
+                "parentClassName": parent_name,
                 "subclass": {
                     "name": name,
-                    "description": None,
-                    "parentClassName": _parent_name(lines),
-                    "features": _feature_entries(fragments[name_index + 1 :], subclass_mode=True),
+                    "description": " ".join(description_parts).strip() or None,
+                    "parentClassName": parent_name,
+                    "features": subclass_features,
                     "pageStart": candidate["sourcePageStart"],
                     "pageEnd": candidate["sourcePageEnd"],
                 },
             }
 
-        name = _class_name(lines)
-        hit_line = next((line for line in lines if any(anchor in plain(line) for anchor in CLASS_SECTION_ANCHORS["hitDice"])), "")
-        field = lambda key: next((_value(line, CLASS_SECTION_ANCHORS[key]) for line in lines if _value(line, CLASS_SECTION_ANCHORS[key])), "")
+        name = _class_name_from_fragments(fragments, lines)
+        hit_value, hit_line = _field_value(fragments, CLASS_SECTION_ANCHORS["hitDice"])
+        field = lambda key: _field_value(fragments, CLASS_SECTION_ANCHORS[key])[0]
         geometric_progression = _parse_progression(fragments, lines)
         progression_bounds = _progression_table_bounds(fragments)
         flat_progression, flat_excluded, flat_feature_labels = _flat_progression_recovery(fragments)
@@ -1029,7 +1354,14 @@ class ClassSectionParser:
             ]
         _initial_subclasses, subclass_fragments = _subclasses(content_fragments, name)
         class_content_fragments = [
-            fragment for fragment in content_fragments if id(fragment) not in subclass_fragments
+            fragment
+            for fragment in content_fragments
+            if id(fragment) not in subclass_fragments
+            and not (
+                fragment is fragments[0]
+                and isinstance(fragment.get("headingLevel"), int)
+                and fragment.get("text", "").strip() == name
+            )
         ]
         class_features = _feature_entries(
             class_content_fragments,
@@ -1047,8 +1379,8 @@ class ClassSectionParser:
         return {
             "candidateKind": "CLASS",
             "name": name,
-            "description": None,
-            "hitDie": _hit_die(hit_line),
+            "description": _class_description(fragments, name),
+            "hitDie": _hit_die(hit_value or hit_line),
             "hitDieSourceText": hit_line or None,
             "primaryAbilities": _list(field("primaryAbility")),
             "savingThrowProficiencies": _list(field("savingThrows")),

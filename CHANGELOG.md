@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.9; no distribution artifact has been produced for it.
+All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.10; no distribution artifact has been produced for it.
 
 ## [Unreleased]
 
@@ -15,6 +15,13 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Fixed
 
+- Made Class detection independent of known class names and absolute ATX depth by combining a candidate heading, Hit Die definition, progression table, and multiple profile signals across adjacent pages.
+- Segmented multiple classes on one page at relative heading boundaries and stopped conservative continuation at new entities, chapters, foreign statblocks, or unsupported optional-feature sections.
+- Parsed inline and heading-followed-by-value Class fields, Markdown table cells split across pages, class descriptions, semantic feature headings, and class-specific progression columns without changing the Review contract.
+- Detected generic nested and standalone Subclass containers, including specialist/specialization terminology, while requiring an explicit subclass marker plus levelled feature structure and leaving unresolved parents observable for Review.
+- Preserved column-local reading order in flattened converted Markdown, kept introductory class titles ahead of peer-level section headings, and split class-option chapters into individual Subclass candidates with contextual parent detection and exact terminal boundaries.
+- Added exact Class diagnostic boundaries, required-signal lists, and stable acceptance, rejection, attachment, continuation, and cut reason codes to debug-only artifacts.
+- Rejected narrative mentions, monsters/PNJs, feats, spells, magic items, isolated progression tables, spell lists, and optional class features as new Class candidates.
 - Made Species/Race detection independent of absolute Markdown heading depth and segmented consecutive entries at structural heading boundaries instead of treating every page as one candidate.
 - Parsed heading/value Species fields, multipage trait sections, and nested Subrace, Variant, Lineage, or Heritage branches while retaining fragment pages, geometry, heading semantics, and Markdown offsets.
 - Rejected narrative mentions, monster statblocks, chapter headings, and unassociated tables using observable structural signals rather than loose word-substring matches.
