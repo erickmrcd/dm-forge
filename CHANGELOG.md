@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.10; no distribution artifact has been produced for it.
+All notable changes to DM Forge are documented here. The format is based on Keep a Changelog. The current development version is v0.3.11; no distribution artifact has been produced for it.
 
 ## [Unreleased]
 
@@ -15,6 +15,12 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Fixed
 
+- Replaced page-sized Monster matching with structural stat-block candidates that combine an entity heading, size/type/alignment classification, AC, HP, speed, the six abilities, CR, supporting fields, and traits/actions without a monster-name whitelist.
+- Segmented multiple Monsters or compatible NPC stat blocks at relative heading/identity boundaries, preserved narrative-to-stat-block transitions, joined stat-block columns on the same page, and joined action/core-field continuations even when a new Monster begins later on the continuation page.
+- Bounded Monster continuation to six adjacent pages and stopped it at peer headings, new stat blocks, non-adjacent pages, and explicit object, vehicle, trap, hazard, or spell classifications.
+- Parsed Markdown ability tables split across pages, inline and heading-followed-by-value fields, explicit Traits/Spellcasting/Action families, and named entries while retaining attack/DC prose exactly for Review.
+- Rejected narrative NPCs, encounter/CR tables, non-creature blocks, and incomplete fragments through combined structural evidence rather than isolated AC, HP, or CR mentions.
+- Kept parser/detector diagnostics in private debug artifacts only; new candidates retain source text, pages, geometry, cells, heading semantics, and offsets without diagnostic payloads being persisted to Prisma.
 - Made Class detection independent of known class names and absolute ATX depth by combining a candidate heading, Hit Die definition, progression table, and multiple profile signals across adjacent pages.
 - Segmented multiple classes on one page at relative heading boundaries and stopped conservative continuation at new entities, chapters, foreign statblocks, or unsupported optional-feature sections.
 - Parsed inline and heading-followed-by-value Class fields, Markdown table cells split across pages, class descriptions, semantic feature headings, and class-specific progression columns without changing the Review contract.
@@ -49,6 +55,8 @@ All notable changes to DM Forge are documented here. The format is based on Keep
 
 ### Added
 
+- Stable debug-only Monster diagnostics for candidates, found/missing signals, exact region boundaries, entity separation, ability-table completeness, continuation/cut decisions, rejection families, final acceptance, and confidence level.
+- Synthetic v0.3.11 coverage for variable ATX depth, unknown names, same-page and multipage segmentation, fragmented ability tables, complete NPC stat blocks, false-positive families, section parsing, provenance, legacy documents, and the continuation page cap.
 - Canonical private Markdown snapshots generated before entity detection, with page provenance, extraction version, complete/partial/failed outcomes, and page diagnostics.
 - Nullable Markdown metadata on existing source documents, library/job document status, and a private plain-text viewer without destructive backfill.
 - Markdown-based detection/reparse through the existing jobs and adapters, standalone monster Markdown input, and retained legacy extraction-result reuse.

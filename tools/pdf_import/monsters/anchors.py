@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from tools.pdf_import.anchors import plain
 
 
@@ -67,19 +69,63 @@ MONSTER_FIELD_ANCHORS = {
     "senses": ("senses", "sentidos"),
     "languages": ("languages", "idiomas"),
     "challengeRating": ("challenge", "desafio"),
-    "proficiencyBonus": ("proficiency bonus", "bonificador por competencia"),
+    "proficiencyBonus": (
+        "proficiency bonus",
+        "bonificador por competencia",
+        "bonificador de competencia",
+    ),
 }
 
 UNKNOWN_CHARACTER = "\ufffd"
 
 MONSTER_SECTION_ANCHORS = {
+    "traits": ("traits", "special traits", "rasgos", "rasgos especiales"),
+    "spellcasting": (
+        "spellcasting",
+        "innate spellcasting",
+        "lanzamiento de conjuros",
+        "lanzamiento de conjuros innato",
+    ),
     "actions": ("actions", "acciones"),
-    "bonusActions": ("bonus actions", "acciones adicionales", "acciones bonus"),
+    "bonusActions": (
+        "bonus actions",
+        "bonus action",
+        "acciones adicionales",
+        "accion adicional",
+        "acciones bonus",
+    ),
     "reactions": ("reactions", "reacciones"),
-    "legendaryActions": ("legendary actions", "acciones legendarias"),
+    "legendaryActions": (
+        "legendary actions",
+        "legendary action",
+        "acciones legendarias",
+        "accion legendaria",
+    ),
     "lairActions": ("lair actions", "acciones de guarida", "acciones en guarida"),
     "regionalEffects": ("regional effects", "efectos regionales"),
 }
+
+# The current Monster contract has no dedicated Mythic Actions collection. The
+# detector still treats the heading as part of the stat block, and the parser
+# emits an observable Review warning while rawText/sourceFragments preserve it.
+MONSTER_UNMODELED_SECTION_ANCHORS = {
+    "mythicActions": ("mythic actions", "acciones miticas"),
+}
+
+MONSTER_NEGATIVE_ENTITY_TERMS = (
+    "object",
+    "objeto",
+    "vehicle",
+    "vehiculo",
+    "trap",
+    "trampa",
+    "hazard",
+    "environmental hazard",
+    "peligro",
+    "peligro ambiental",
+    "spell",
+    "conjuro",
+)
 
 SIZE_MAP = {
     "tiny": "Tiny",
@@ -105,6 +151,8 @@ def normalized_prefix_matches(value: str, anchor: str) -> bool:
     normalized = plain(value).strip()
     if len(normalized) < len(anchor):
         return False
+    if UNKNOWN_CHARACTER not in normalized[: len(anchor)]:
+        return normalized.startswith(anchor)
     return all(
         left == right or left == UNKNOWN_CHARACTER for left, right in zip(normalized, anchor)
     )
@@ -112,6 +160,8 @@ def normalized_prefix_matches(value: str, anchor: str) -> bool:
 
 def normalized_contains(value: str, anchor: str) -> bool:
     normalized = plain(value)
+    if UNKNOWN_CHARACTER not in normalized:
+        return anchor in normalized
     return any(
         all(
             left == right or left == UNKNOWN_CHARACTER
@@ -144,9 +194,7 @@ def canonical_size_key(value: str) -> str | None:
     )
 
 
-def is_identity_line(value: str) -> bool:
-    """Recognize English size-first and Spanish type-first classifications."""
-
+def _is_identity_value(value: str) -> bool:
     before_comma, separator, _alignment = plain(value).partition(",")
     if not separator or not before_comma.strip():
         return False
@@ -157,6 +205,24 @@ def is_identity_line(value: str) -> bool:
         and len(before_comma) <= 100
         and any(canonical_size_key(word) is not None for word in words)
     )
+
+
+def split_identity_line(value: str) -> tuple[str | None, str] | None:
+    """Return an optional merged Markdown heading and its classification."""
+
+    for match in re.finditer(r"\.\s+", value):
+        classification = value[match.end() :].strip()
+        if _is_identity_value(classification):
+            return value[: match.start()].strip(), classification
+    if _is_identity_value(value):
+        return None, value.strip()
+    return None
+
+
+def is_identity_line(value: str) -> bool:
+    """Recognize English size-first and Spanish type-first classifications."""
+
+    return split_identity_line(value) is not None
 
 
 def starts_with_field(value: str, field: str) -> bool:
@@ -172,3 +238,15 @@ def matching_field_anchor(value: str, field: str) -> str | None:
         ),
         None,
     )
+
+
+def matching_section(value: str) -> tuple[str, bool] | None:
+    """Return the canonical section and whether the current contract models it."""
+
+    for field, anchors in MONSTER_SECTION_ANCHORS.items():
+        if any(normalized_equals(value, anchor) for anchor in anchors):
+            return field, True
+    for field, anchors in MONSTER_UNMODELED_SECTION_ANCHORS.items():
+        if any(normalized_equals(value, anchor) for anchor in anchors):
+            return field, False
+    return None

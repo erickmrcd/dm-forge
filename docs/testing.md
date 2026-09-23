@@ -18,7 +18,7 @@ Para una validación aislada, crea una base vacía o un clúster PostgreSQL temp
 
 `pnpm test` ejecuta Vitest, **no** la batería Python. Un resultado con OCR omitido no acredita OCR operativo. Activa el venv o invoca su Python explícito para `pdf:test`; `PDF_WORKER_PYTHON` no cambia estos scripts. La prueba HTTP crea y elimina fixtures en el directorio temporal del sistema; evita ejecutar simultáneamente `pnpm build` y esta prueba, porque ambas utilizan `.next`.
 
-Validación de la aplicación y del pipeline v0.3.7:
+Validación de la aplicación y del pipeline v0.3.11:
 
 ```powershell
 pnpm pdf:check
@@ -30,7 +30,7 @@ pnpm build
 
 Para formato usa `pnpm format:check` (puede señalar deuda previa fuera de los archivos modificados). ESLint usa cero avisos permitidos. `pnpm build` genera `.next/standalone`; no crea EXE, installer ni release. No ejecutes empaquetado para v0.3.7. Los checks de distribución y Windows limpio se explican en [distribución](distribution.md).
 
-Las regresiones Markdown verifican extracción nativa y fallback OCR, documentos vacíos, páginas fallidas y multipágina; encabezados, párrafos, listas/tablas y caracteres especiales; trazabilidad; detección de uno o varios monstruos, contenido inválido/parcial; reparseo sin abrir el PDF ni ejecutar OCR; y compatibilidad de documentos antiguos sin Markdown. La reutilización de geometría también debe rechazar pistas cuyo texto ya no coincide con el documento. La metadata documental debe seguir disponible si falla después el parser.
+Las regresiones Markdown verifican extracción nativa y fallback OCR, documentos vacíos, páginas fallidas y multipágina; encabezados, párrafos, listas/tablas y caracteres especiales; trazabilidad; detección de uno o varios monstruos, contenido inválido/parcial; reparseo sin abrir el PDF ni ejecutar OCR; y compatibilidad de documentos antiguos sin Markdown. Para v0.3.11 cubren además raíces ATX 1–6, nombres no predefinidos, PNJ con/sin stat block, dos entidades en una región, continuidad antes de una entidad nueva, tablas de características partidas, campos encabezado→valor, secciones de acciones y spellcasting, falsos positivos de tablas/objetos/vehículos/trampas, diagnósticos debug-only y el límite de seis páginas. La reutilización de geometría también debe rechazar pistas cuyo texto ya no coincide con el documento. La metadata documental debe seguir disponible si falla después el parser.
 
 ## Política de fixtures
 

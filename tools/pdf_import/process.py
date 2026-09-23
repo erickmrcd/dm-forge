@@ -288,6 +288,7 @@ def run(
         }
     )
     candidates = []
+    parser_debug_details: list[dict] = []
     for detected_candidate in detected:
         raw_markdown = candidate_markdown(markdown, detected_candidate)
         if raw_markdown:
@@ -317,8 +318,7 @@ def run(
             )
             parser_diagnostics = parsed.pop("_parserDiagnostics", None)
             parsed.pop("_parserIssues", None)
-            if parser_diagnostics and detected_candidate.get("sourceFragments"):
-                detected_candidate["sourceFragments"][0]["parserDiagnostics"] = parser_diagnostics
+            parser_debug_details.append(parser_diagnostics or {})
             errors = [item for item in issues if item["severity"] == "ERROR"]
             warnings = [item for item in issues if item["severity"] == "WARNING"]
             if detected_candidate.get("layoutAmbiguous"):
@@ -358,6 +358,7 @@ def run(
                 }
             )
         except Exception as error:  # one malformed block must not discard other candidates
+            parser_debug_details.append({})
             logger.warning(
                 "job=%s page=%s stage=parse error=%s",
                 job_id,
@@ -393,17 +394,12 @@ def run(
                     {
                         "page": candidate["sourcePageStart"],
                         "region": candidate.get("region", {}),
-                        "parserDiagnostics": next(
-                            (
-                                fragment.get("parserDiagnostics")
-                                for fragment in candidate.get("sourceFragments", [])
-                                if fragment.get("parserDiagnostics")
-                            ),
-                            {},
-                        ),
+                        "parserDiagnostics": parser_debug_details[index]
+                        if index < len(parser_debug_details)
+                        else {},
                         "fieldConfidence": candidate.get("fieldConfidence", {}),
                     }
-                    for candidate in candidates
+                    for index, candidate in enumerate(candidates)
                 ],
             },
         )
