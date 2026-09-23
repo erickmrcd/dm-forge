@@ -295,6 +295,8 @@ def run(
             detected_candidate["sourceFragments"][0]["rawMarkdown"] = raw_markdown
         try:
             parsing_candidate = candidate_for_parsing(detected_candidate)
+            detected_candidate.pop("_parentClassNameHint", None)
+            detected_candidate.pop("_subclassNameHint", None)
             parsed = (
                 parser.parse_candidate(parsing_candidate)
                 if hasattr(parser, "parse_candidate")
