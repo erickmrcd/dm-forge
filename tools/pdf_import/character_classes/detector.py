@@ -23,6 +23,9 @@ CHAPTER_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 CHAPTER_BOUNDARY_RE = re.compile(r"^\s*(?:chapter|capitulo)\s+(?:[0-9ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b")
+APPENDIX_BOUNDARY_RE = re.compile(
+    r"^\s*(?:appendix|apendice|anexo)(?:\s+[a-z0-9ivxlcdm]+)?\b"
+)
 CLASS_CHAPTER_RE = re.compile(r"\b(?:classes|clases|subclasses|subclases)\b", re.IGNORECASE)
 LEVEL_REFERENCE_RE = re.compile(r"\b(?:level|lvl\.?|nivel)\s*(?:1[0-9]|20|[1-9])\b")
 MONSTER_LABELS = (
@@ -437,6 +440,61 @@ def _subclass_section_end(
     return proposed_end
 
 
+def _class_options_end(values: list[dict], start: int) -> int:
+    """Find the first ordinary document section after a class-options block."""
+
+    heading_boundaries: list[int] = []
+    for index in range(start + 1, len(values)):
+        item = values[index]
+        if not isinstance(item.get("headingLevel"), int):
+            continue
+        normalized = plain(item.get("text", "")).strip(" .:")
+        if (
+            normalized in {"feats", "dotes"}
+            or CHAPTER_BOUNDARY_RE.match(normalized)
+            or APPENDIX_BOUNDARY_RE.match(normalized)
+        ):
+            heading_boundaries.append(index)
+            continue
+        section_end = _scope_end(values, index)
+        if _foreign_entry(values[index:section_end]):
+            heading_boundaries.append(index)
+
+    page_ranges: list[tuple[int, int]] = []
+    page_start = start + 1
+    while page_start < len(values):
+        page_number = int(values[page_start]["pageNumber"])
+        page_end = page_start + 1
+        while page_end < len(values) and int(values[page_end]["pageNumber"]) == page_number:
+            page_end += 1
+        page_ranges.append((page_start, page_end))
+        page_start = page_end
+
+    class_boundaries: list[int] = []
+    for position, (page_start, page_end) in enumerate(page_ranges):
+        page_values = values[page_start:page_end]
+        starts = _candidate_starts(page_values, [])
+        if starts:
+            class_boundaries.append(page_start + starts[0]["index"])
+            continue
+
+        # A class title can occupy its own page. In that case the regular
+        # detector needs lookahead to see the profile on the following page.
+        if position + 1 < len(page_ranges) and page_values:
+            next_start, next_end = page_ranges[position + 1]
+            first = page_values[0]
+            has_option_feature = any(
+                _subclass_owner(item.get("text", "")) or LEVEL_REFERENCE_RE.search(plain(item.get("text", "")))
+                for item in page_values
+            )
+            if first.get("headingLevel") == 1 and not has_option_feature:
+                starts = _candidate_starts(page_values, values[next_start:next_end])
+                if starts:
+                    class_boundaries.append(page_start + starts[0]["index"])
+
+    return min([*heading_boundaries, *class_boundaries], default=len(values))
+
+
 def _class_option_candidates(
     pages: list[DocumentPageLayout],
 ) -> tuple[list[dict], set[int]]:
@@ -444,21 +502,18 @@ def _class_option_candidates(
     boundaries = _class_option_boundaries(values)
     if not boundaries:
         return [], set()
-    options_end = next(
-        (
-            index
-            for index in range(boundaries[-1][0] + 1, len(values))
-            if isinstance(values[index].get("headingLevel"), int)
-            and plain(values[index].get("text", "")).strip(" .:") in {"feats", "dotes"}
-        ),
-        len(values),
-    )
+    options_end = _class_options_end(values, boundaries[-1][0])
     pages_by_number = {page.page_number: page for page in pages}
     result: list[dict] = []
     option_pages = {
         int(item["pageNumber"])
         for item in values[boundaries[0][0] : options_end]
     }
+    if options_end < len(values):
+        # Detection below operates on whole pages. Let it inspect the page
+        # containing the boundary so a following class/foreign section is not
+        # hidden merely because options ended earlier on that same page.
+        option_pages.discard(int(values[options_end]["pageNumber"]))
     for boundary_position, (section_start, parent_name) in enumerate(boundaries):
         section_end = (
             boundaries[boundary_position + 1][0]

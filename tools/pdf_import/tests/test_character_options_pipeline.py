@@ -313,6 +313,60 @@ Obtienes una mejora ajena a las opciones de subclase anteriores.
         self.assertTrue(all(candidate["candidateKind"] == "SUBCLASS" for candidate in candidates))
         self.assertNotIn("DOTES", candidates[-1]["rawText"])
 
+    def test_class_options_stop_at_following_class_without_feats_heading(self):
+        markdown = """<!-- source-page: 20 -->
+## CUSTODIO
+## RASGOS DE CLASE OPCIONALES
+La clase custodio recibe nuevos rasgos y subclases
+## SENDA DEL CRISTAL
+Los caminantes del cristal vigilan los pasos olvidados.
+## MURALLA TRANSPARENTE
+Rasgo de la Senda del Cristal de nivel 3
+En el nivel 3, levantas una barrera que protege a un aliado cercano.
+<!-- source-page: 21 -->
+# Warden
+## Hit Points
+## Hit Dice
+1d10 per warden level
+## Proficiencies
+Light armor
+## Equipment
+A shield
+## Progression
+| Level | Proficiency Bonus | Features |
+| --- | --- | --- |
+| 1 | +2 | Guardian Mark |
+"""
+        candidates = ClassSectionDetector().detect(pages_from_markdown(markdown))
+        self.assertEqual(
+            [(candidate["candidateKind"], candidate["sourcePageStart"], candidate["sourcePageEnd"]) for candidate in candidates],
+            [("SUBCLASS", 20, 20), ("CLASS", 21, 21)],
+        )
+        self.assertEqual(ClassSectionParser().parse_candidate(candidates[1])["name"], "Warden")
+
+    def test_class_options_stop_at_appendix_without_feats_heading(self):
+        markdown = """<!-- source-page: 30 -->
+## CUSTODIO
+## RASGOS DE CLASE OPCIONALES
+La clase custodio recibe nuevos rasgos y subclases
+## SENDA DEL CRISTAL
+## MURALLA TRANSPARENTE
+Rasgo de la Senda del Cristal de nivel 3
+En el nivel 3, levantas una barrera que protege a un aliado cercano.
+<!-- source-page: 31 -->
+# Appendix A: Creatures
+## Clockwork Guard
+Medium construct
+Armor Class: 16
+Hit Points: 45
+Challenge: 3
+Actions
+"""
+        candidates = ClassSectionDetector().detect(pages_from_markdown(markdown))
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual((candidates[0]["sourcePageStart"], candidates[0]["sourcePageEnd"]), (30, 30))
+        self.assertNotIn("Appendix", candidates[0]["rawText"])
+
     def test_standalone_subclass_with_variable_depth_resolves_parent_and_description(self):
         markdown = """<!-- source-page: 30 -->
 ## New Subclass Option
@@ -411,6 +465,29 @@ At level 3, you alert a nearby companion to approaching danger.
         self.assertEqual(parsed["progression"][0]["progressionData"], {"Wards": "2"})
         self.assertTrue(all("tableConfidence" in row for row in parsed["progression"]))
 
+    def test_duplicate_markdown_progression_levels_reach_validation(self):
+        markdown = """<!-- source-page: 1 -->
+# Warden
+## Hit Points
+## Hit Dice
+1d10 per warden level
+## Proficiencies
+Light armor
+## Equipment
+A shield
+## Progression
+| Level | Proficiency Bonus | Features |
+| --- | --- | --- |
+| 1 | +2 | Guardian Mark |
+| 1 | +2 | Conflicting Mark |
+"""
+        candidate, parsed = self.parse(pages_from_markdown(markdown))
+        self.assertEqual([row["level"] for row in parsed["progression"]], [1, 1])
+        self.assertIn(
+            "CLASS_PROGRESSION_DUPLICATE_LEVEL",
+            [issue["code"] for issue in validate_character_option(parsed)],
+        )
+
     def test_complete_flat_progression_wins_over_shifted_wide_table_geometry(self):
         geometric = [
             {
@@ -452,6 +529,27 @@ At level 3, you alert a nearby companion to approaching danger.
             for level in range(1, 21)
         ]
         self.assertTrue(_flat_progression_is_stronger(geometric, flat))
+
+    def test_flat_recovery_does_not_hide_duplicate_geometric_levels(self):
+        geometric = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {},
+            }
+            for level in [*range(1, 21), 20]
+        ]
+        flat = [
+            {
+                "level": level,
+                "proficiencyBonus": 2 + (level - 1) // 4,
+                "featureNames": [],
+                "progressionData": {},
+            }
+            for level in range(1, 21)
+        ]
+        self.assertFalse(_flat_progression_is_stronger(geometric, flat))
 
     def test_split_spanish_header_and_missing_edge_levels_are_reconstructed(self):
         fragments = [

@@ -266,9 +266,15 @@ def _flat_progression_is_stronger(geometric: list[dict], flat: list[dict]) -> bo
     values became headers instead of remaining under their real headings.
     """
 
+    geometric_levels = [row.get("level") for row in geometric]
+    integer_levels = [level for level in geometric_levels if isinstance(level, int)]
+    if len(integer_levels) != len(set(integer_levels)):
+        # A duplicate is meaningful validation evidence, not a reason to
+        # replace the extracted rows with a synthesized 1-20 progression.
+        return False
     if [row.get("level") for row in flat] != list(range(1, 21)):
         return False
-    if [row.get("level") for row in geometric] != list(range(1, 21)):
+    if geometric_levels != list(range(1, 21)):
         return True
     numeric_headers = {
         str(header).strip()
@@ -457,8 +463,7 @@ def _cell_progression_rows(fragments: list[dict]) -> list[dict]:
                 "tableConfidence": 0.94,
             }
         )
-    unique = {row["level"]: row for row in result}
-    return [unique[level] for level in sorted(unique)]
+    return sorted(result, key=lambda row: row["level"])
 
 
 def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict]:
@@ -577,9 +582,13 @@ def _parse_progression(fragments: list[dict], raw_lines: list[str]) -> list[dict
                 saw_level_twenty = True
             previous_y = current_y
     if progression or cell_progression:
-        merged = {row["level"]: row for row in progression}
-        merged.update({row["level"]: row for row in cell_progression})
-        return [merged[level] for level in sorted(merged)]
+        # Cell rows are the higher-confidence representation of a physical
+        # table row. Keep every row from that representation—including
+        # duplicate levels—while filling levels absent from it with geometry.
+        cell_levels = {row["level"] for row in cell_progression}
+        merged = [row for row in progression if row["level"] not in cell_levels]
+        merged.extend(cell_progression)
+        return sorted(merged, key=lambda row: row["level"])
 
     # Coordinate extraction can collapse a complete row into one text line. Keep a
     # conservative fallback, still retaining page geometry on the candidate.
