@@ -377,11 +377,14 @@ class NativeMonsterPdfIntegrationTests(unittest.TestCase):
                 [candidate["parsedData"][field] for field in ABILITY_FIELDS],
                 [23, 16, 18, 7, 14, 12],
             )
-            diagnostics = candidate["sourceFragments"][0]["parserDiagnostics"]
-            self.assertEqual(diagnostics["abilityGrid"]["method"], "GEOMETRY")
+            self.assertTrue(
+                all("parserDiagnostics" not in fragment for fragment in candidate["sourceFragments"])
+            )
             saved = json.loads(
                 (output / "debug" / "monster-regions.json").read_text(encoding="utf-8")
             )
+            diagnostics = saved["candidates"][0]["parserDiagnostics"]
+            self.assertEqual(diagnostics["abilityGrid"]["method"], "GEOMETRY")
             self.assertEqual(saved["candidates"][0]["parserDiagnostics"]["name"]["confidence"], 0.98)
 
 

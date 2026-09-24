@@ -79,7 +79,16 @@ def validate_monster(monster: dict[str, Any]) -> list[ValidationIssue]:
 
     descriptive_text = " ".join(
         entry.get("description", "")
-        for field in ("traits", "actions", "bonusActions", "reactions", "legendaryActions")
+        for field in (
+            "traits",
+            "spellcasting",
+            "actions",
+            "bonusActions",
+            "reactions",
+            "legendaryActions",
+            "lairActions",
+            "regionalEffects",
+        )
         for entry in monster.get(field, [])
         if isinstance(entry, dict)
     )
@@ -89,7 +98,12 @@ def validate_monster(monster: dict[str, Any]) -> list[ValidationIssue]:
     ):
         if dc < 5 or dc > 30:
             issues.append(issue("WARNING", "entries", "UNUSUAL_DC", f"Detected an unusual save DC: {dc}."))
-    for bonus in (int(value) for value in re.findall(r"([+-]\d+)\s+to hit", descriptive_text, re.I)):
+    for bonus in (
+        int(value)
+        for value in re.findall(
+            r"([+-]\d+)\s+(?:to hit|al ataque)", descriptive_text, re.I
+        )
+    ):
         if bonus < -5 or bonus > 20:
             issues.append(issue("WARNING", "entries", "UNUSUAL_ATTACK_BONUS", f"Detected an unusual attack bonus: {bonus:+d}."))
     return issues

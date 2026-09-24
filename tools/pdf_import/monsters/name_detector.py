@@ -6,10 +6,10 @@ from typing import Any
 
 from tools.pdf_import.monsters.anchors import (
     MONSTER_FIELD_ANCHORS,
-    MONSTER_SECTION_ANCHORS,
     is_identity_line,
-    normalized_equals,
+    matching_section,
     normalized_prefix_matches,
+    split_identity_line,
 )
 
 
@@ -42,11 +42,7 @@ def _is_anchor(value: str) -> bool:
         normalized_prefix_matches(value, anchor)
         for anchors in MONSTER_FIELD_ANCHORS.values()
         for anchor in anchors
-    ) or any(
-        normalized_equals(value, anchor)
-        for anchors in MONSTER_SECTION_ANCHORS.values()
-        for anchor in anchors
-    )
+    ) or matching_section(value) is not None
 
 
 class MonsterNameDetector:
@@ -69,7 +65,35 @@ class MonsterNameDetector:
         candidates: list[dict[str, Any]] = []
         for index, fragment in enumerate(fragments):
             text = str(fragment["text"]).strip()
-            if _is_anchor(text) or is_identity_line(text) or not _looks_like_heading(text):
+            if (
+                embedded_identity
+                and embedded_identity[0]
+                and (
+                    isinstance(fragment.get("headingLevel"), int)
+                    or _looks_like_heading(embedded_identity[0])
+                )
+            ):
+                confidence = 0.98 if isinstance(fragment.get("headingLevel"), int) else 0.9
+                return MonsterNameResult(
+                    _display_name(embedded_identity[0]),
+                    confidence,
+                    {
+                        "method": "MERGED_MARKDOWN_HEADING",
+                        "confidence": confidence,
+                        "selected": {
+                            "text": embedded_identity[0],
+                            "x": round(float(fragment.get("x", 0)), 3),
+                            "y": round(float(fragment.get("y", 0)), 3),
+                        },
+                        "candidates": [],
+                    },
+                )
+            semantic_heading = isinstance(fragment.get("headingLevel"), int)
+            if (
+                _is_anchor(text)
+                or is_identity_line(text)
+                or (not semantic_heading and not _looks_like_heading(text))
+            ):
                 continue
             next_identity = next(
                 (
@@ -95,6 +119,7 @@ class MonsterNameDetector:
                     for line in following
                 ),
                 "uppercaseHeading": "".join(character for character in text if character.isalpha()).isupper(),
+                "headingSemantic": semantic_heading,
             }
             score = 0.08
             score += 0.46 if signals["classificationBelow"] else 0
@@ -102,6 +127,7 @@ class MonsterNameDetector:
             score += 0.12 if signals["hitPointsBelow"] else 0
             score += 0.08 if signals["speedBelow"] else 0
             score += 0.06 if signals["uppercaseHeading"] else 0
+            score += 0.08 if signals["headingSemantic"] else 0
             if (
                 not signals["classificationBelow"]
                 and signals["armorClassBelow"]
