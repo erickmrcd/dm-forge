@@ -65,8 +65,14 @@ class MonsterNameDetector:
         candidates: list[dict[str, Any]] = []
         for index, fragment in enumerate(fragments):
             text = str(fragment["text"]).strip()
-            embedded_identity = split_identity_line(text)
-            if embedded_identity and embedded_identity[0]:
+            if (
+                embedded_identity
+                and embedded_identity[0]
+                and (
+                    isinstance(fragment.get("headingLevel"), int)
+                    or _looks_like_heading(embedded_identity[0])
+                )
+            ):
                 confidence = 0.98 if isinstance(fragment.get("headingLevel"), int) else 0.9
                 return MonsterNameResult(
                     _display_name(embedded_identity[0]),
